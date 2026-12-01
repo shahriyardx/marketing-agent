@@ -18,9 +18,18 @@ const schema = z.object({
   name: z.string().min(1, "Name is required"),
   subject: z.string().min(1, "Subject is required"),
   html: z.string().min(1, "HTML content is required"),
+  fromName: z.string().trim().max(100),
+  fromEmail: z
+    .string()
+    .trim()
+    .regex(/^[a-z0-9._+-]*$/i, "Only the part before the @"),
+  replyTo: z.union([
+    z.literal(""),
+    z.string().trim().email("Enter a valid email"),
+  ]),
 })
 
-type FormValues = z.infer<typeof schema>
+export type FormValues = z.infer<typeof schema>
 
 const FORM_ID = "template-form"
 const VARIABLES = [
@@ -86,7 +95,14 @@ export function TemplateForm({
   const router = useRouter()
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
-    defaultValues: defaultValues ?? { name: "", subject: "", html: "" },
+    defaultValues: defaultValues ?? {
+      name: "",
+      subject: "",
+      html: "",
+      fromName: "",
+      fromEmail: "",
+      replyTo: "",
+    },
   })
   const html = useWatch({ control: form.control, name: "html" })
   const syntaxError = html ? templateError(html) : null
@@ -96,9 +112,10 @@ export function TemplateForm({
   }, [defaultValues, form])
 
   const text = (
-    name: "name" | "subject",
+    name: Exclude<keyof FormValues, "html">,
     label: string,
     placeholder: string,
+    suffix?: string,
   ) => (
     <Controller
       name={name}
@@ -106,12 +123,20 @@ export function TemplateForm({
       render={({ field, fieldState }) => (
         <Field data-invalid={fieldState.invalid}>
           <FieldLabel htmlFor={`tpl-${name}`}>{label}</FieldLabel>
-          <Input
-            {...field}
-            id={`tpl-${name}`}
-            placeholder={placeholder}
-            aria-invalid={fieldState.invalid}
-          />
+          <div className="relative">
+            <Input
+              {...field}
+              id={`tpl-${name}`}
+              placeholder={placeholder}
+              aria-invalid={fieldState.invalid}
+              className={suffix ? "pr-36" : undefined}
+            />
+            {suffix && (
+              <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs text-muted-foreground">
+                {suffix}
+              </span>
+            )}
+          </div>
           {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
         </Field>
       )}
@@ -145,6 +170,12 @@ export function TemplateForm({
           <div className="grid gap-4 md:grid-cols-2">
             {text("name", "Template name", "Welcome email")}
             {text("subject", "Subject", "Welcome, {{first_name}}!")}
+          </div>
+          {/* empty = use the sending domain's settings */}
+          <div className="grid gap-4 md:grid-cols-3">
+            {text("fromName", "From name", "Sending domain's name")}
+            {text("fromEmail", "From address", "noreply", "@sending domain")}
+            {text("replyTo", "Reply-To", "contact@sending domain")}
           </div>
 
           <div className="grid gap-4 xl:grid-cols-2">

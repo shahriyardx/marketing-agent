@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation"
 import { trpc } from "@/lib/trpc/client"
-import { TemplateForm } from "@/components/template-form"
+import { type FormValues, TemplateForm } from "@/components/template-form"
 
 export default function CreateTemplatePage() {
   const router = useRouter()
@@ -14,7 +14,7 @@ export default function CreateTemplatePage() {
     },
   })
 
-  function onSubmit(values: { name: string; subject: string; html: string }) {
+  function onSubmit(values: FormValues) {
     createMutation.mutate(values)
   }
 

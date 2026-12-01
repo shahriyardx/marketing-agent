@@ -19,6 +19,9 @@ type MailgunAccountData = {
 type TemplateData = {
   subject: string
   html: string
+  fromName?: string | null
+  fromEmail?: string | null
+  replyTo?: string | null
 }
 
 export type SendInput = {
@@ -81,12 +84,12 @@ export async function sendMailgunEmail(input: SendInput): Promise<SendResult> {
   const encoded = Buffer.from(`api:${mailgunAccount.apiKey}`).toString("base64")
 
   const params: Record<string, string> = {
-    from: `${mailgunAccount.name} <${mailgunAccount.fromEmail || "noreply"}@${mailgunAccount.domain}>`,
+    from: `${template.fromName || mailgunAccount.name} <${template.fromEmail || mailgunAccount.fromEmail || "noreply"}@${mailgunAccount.domain}>`,
     to: contact.email,
     subject,
     html,
     text: htmlToText(html),
-    "h:Reply-To": `contact@${mailgunAccount.domain}`,
+    "h:Reply-To": template.replyTo || `contact@${mailgunAccount.domain}`,
   }
 
   const body = new URLSearchParams(params)

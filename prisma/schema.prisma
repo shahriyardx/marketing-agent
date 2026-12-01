@@ -116,6 +116,12 @@ model EmailTemplate {
   name      String
   subject   String
   html      String
+  /// Sender name; empty means the sending domain's name
+  fromName  String?
+  /// Part before the @ of the sender address; the domain comes from the campaign
+  fromEmail String?
+  /// Reply-To address; empty means contact@<sending domain>
+  replyTo   String?
   createdAt DateTime   @default(now())
   updatedAt DateTime   @updatedAt
   campaigns Campaign[]

@@ -2,7 +2,7 @@
 
 import { useParams, useRouter } from "next/navigation"
 import { trpc } from "@/lib/trpc/client"
-import { TemplateForm } from "@/components/template-form"
+import { type FormValues, TemplateForm } from "@/components/template-form"
 
 export default function EditTemplatePage() {
   const router = useRouter()
@@ -17,7 +17,7 @@ export default function EditTemplatePage() {
     },
   })
 
-  function onSubmit(values: { name: string; subject: string; html: string }) {
+  function onSubmit(values: FormValues) {
     updateMutation.mutate({ id, ...values })
   }
 
@@ -30,6 +30,9 @@ export default function EditTemplatePage() {
         name: existing.name,
         subject: existing.subject,
         html: existing.html,
+        fromName: existing.fromName ?? "",
+        fromEmail: existing.fromEmail ?? "",
+        replyTo: existing.replyTo ?? "",
       }}
       onSubmit={onSubmit}
       isPending={updateMutation.isPending}

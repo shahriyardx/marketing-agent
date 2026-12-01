@@ -10,6 +10,27 @@ function assertValidTemplate(subject: string, html: string) {
   if (problem) throw new TRPCError({ code: "BAD_REQUEST", message: problem })
 }
 
+// Optional sender fields. Empty strings are stored as null (= use the
+// sending domain's settings).
+const sender = {
+  fromName: z.string().trim().max(100).optional(),
+  fromEmail: z
+    .string()
+    .trim()
+    .regex(/^[a-z0-9._+-]*$/i, "From address: only the part before the @")
+    .optional(),
+  replyTo: z.union([z.literal(""), z.string().trim().email()]).optional(),
+}
+const senderData = (input: {
+  fromName?: string
+  fromEmail?: string
+  replyTo?: string
+}) => ({
+  fromName: input.fromName || null,
+  fromEmail: input.fromEmail || null,
+  replyTo: input.replyTo || null,
+})
+
 export const templatesRouter = router({
   getAll: protectedProcedure.query(({ ctx }) => {
     return ctx.prisma.emailTemplate.findMany({
@@ -38,12 +59,18 @@ export const templatesRouter = router({
         name: z.string().min(1),
         subject: z.string().min(1),
         html: z.string().min(1),
+        ...sender,
       }),
     )
     .mutation(({ ctx, input }) => {
       assertValidTemplate(input.subject, input.html)
       return ctx.prisma.emailTemplate.create({
-        data: input,
+        data: {
+          name: input.name,
+          subject: input.subject,
+          html: input.html,
+          ...senderData(input),
+        },
       })
     }),
 
@@ -54,6 +81,7 @@ export const templatesRouter = router({
         name: z.string().min(1),
         subject: z.string().min(1),
         html: z.string().min(1),
+        ...sender,
       }),
     )
     .mutation(({ ctx, input }) => {
@@ -64,6 +92,7 @@ export const templatesRouter = router({
           name: input.name,
           subject: input.subject,
           html: input.html,
+          ...senderData(input),
         },
       })
     }),
