@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react"
 import {
+  CheckIcon,
   DownloadIcon,
   EllipsisIcon,
   ListPlusIcon,
@@ -143,6 +144,12 @@ export default function ContactsPage() {
   const delMany = trpc.contacts.deleteMany.useMutation({
     onSuccess: () => {
       setDeleteTarget(null)
+      setSelectedIds([])
+      utils.contacts.invalidate()
+    },
+  })
+  const markOk = trpc.contacts.markEmailOk.useMutation({
+    onSuccess: () => {
       setSelectedIds([])
       utils.contacts.invalidate()
     },
@@ -391,6 +398,16 @@ export default function ContactsPage() {
                           </DropdownMenuItem>
                         </DropdownMenuContent>
                       </DropdownMenu>
+                      {(status === "invalid" || status === "risky") && (
+                        <Button
+                          variant="outline"
+                          disabled={markOk.isPending}
+                          onClick={() => markOk.mutate({ ids: selectedIds })}
+                        >
+                          <CheckIcon />
+                          Mark as OK
+                        </Button>
+                      )}
                       <Button
                         variant="outline"
                         onClick={() => setListAudience(selection)}
@@ -531,6 +548,11 @@ export default function ContactsPage() {
                                 />
                                 {s.label}
                               </span>
+                              {(c.invalidReason || c.riskyReason) && (
+                                <span className="block text-[11px] text-muted-foreground">
+                                  {c.invalidReason ?? c.riskyReason}
+                                </span>
+                              )}
                             </td>
                             <td className="px-3 py-2.5 whitespace-nowrap text-muted-foreground">
                               {c.lastCampaignSent ? (

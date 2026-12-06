@@ -27,6 +27,7 @@
     "better-auth": "^1.6.9",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "disposable-email-domains": "^1.0.62",
     "exceljs": "^4.4.0",
     "handlebars": "^4.7.9",
     "lucide-react": "^1.14.0",

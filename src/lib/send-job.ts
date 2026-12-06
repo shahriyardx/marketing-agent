@@ -1,4 +1,5 @@
 import { alreadySent, buildContactWhere, SENDABLE } from "@/lib/contact-filter"
+import { verifyContacts } from "@/lib/email-check"
 import { sendMailgunEmail } from "@/lib/mailgun-send"
 import { syncSuppressions } from "@/lib/mailgun-suppressions"
 import { prisma } from "@/lib/prisma"
@@ -172,7 +173,31 @@ export async function runSendJob(jobId: string) {
     }
     const { mailgunAccount, template } = campaign
 
-    for await (const page of contactPages(job)) {
+    for await (const fetched of contactPages(job)) {
+      // Check addresses the background check hasn't reached yet; invalid ones
+      // are skipped and taken off the total.
+      const unchecked = fetched
+        .filter((c) => !c.emailCheckedAt)
+        .map((c) => c.id)
+      let page = fetched
+      if (unchecked.length) {
+        await verifyContacts({ ids: unchecked })
+        const invalid = new Set(
+          (
+            await prisma.contact.findMany({
+              where: { id: { in: unchecked }, invalidAt: { not: null } },
+              select: { id: true },
+            })
+          ).map((c) => c.id),
+        )
+        if (invalid.size) {
+          page = fetched.filter((c) => !invalid.has(c.id))
+          await prisma.sendJob.update({
+            where: { id: jobId },
+            data: { total: { decrement: invalid.size } },
+          })
+        }
+      }
       for (let i = 0; i < page.length; i += GROUP) {
         const group = page.slice(i, i + GROUP)
         const results = await Promise.all(
@@ -253,7 +278,9 @@ export async function runSendJob(jobId: string) {
           data: { sent, failed, errors },
           select: { status: true },
         })
-        if (row.status === "cancelled") return
+        // Stopped by the user: record that this sender has really stopped
+        // (finishedAt), which is what lets Resume start a new one.
+        if (row.status === "cancelled") return finish("cancelled")
       }
     }
 

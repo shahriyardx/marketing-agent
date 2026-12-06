@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma"
 import type { Prisma } from "../../generated/prisma/client"
+import { verifyContacts } from "@/lib/email-check"
 import { checkCanSend, prepareSend, runSendJob } from "@/lib/send-job"
 
 const TICK_MS = 30_000
@@ -13,7 +14,7 @@ export const STALE_MS = 2 * 60 * 1000
 const g = globalThis as { __activeSends?: Set<string> }
 g.__activeSends ??= new Set<string>()
 const active = g.__activeSends
-const launch = (id: string) => {
+export const launch = (id: string) => {
   active.add(id)
   void runSendJob(id).finally(() => active.delete(id))
 }
@@ -31,10 +32,25 @@ export async function resumeSend(
   if (active.has(id)) return "This send is already running"
   // Claim it (bumps updatedAt) so another app instance doesn't also resume.
   const { count } = await prisma.sendJob.updateMany({
-    where: { AND: [{ id }, from] },
+    where: {
+      AND: [
+        { id },
+        from,
+        // Its last sender has finished (finishedAt), or is long gone (stale).
+        // A just-stopped job whose sender hasn't noticed yet matches neither,
+        // so two senders never run the same job.
+        {
+          OR: [
+            { finishedAt: { not: null } },
+            { updatedAt: { lt: new Date(Date.now() - STALE_MS) } },
+          ],
+        },
+      ],
+    },
     data: { status: "running", error: null, finishedAt: null },
   })
-  if (count === 0) return "This send can't be resumed"
+  if (count === 0)
+    return "This send can't be resumed right now. If you just stopped it, wait a few seconds."
   active.add(id)
 
   const job = await prisma.sendJob.findUniqueOrThrow({ where: { id } })
@@ -116,9 +132,12 @@ export function startSendScheduler() {
   g.__sendScheduler = true
 
   const run = () =>
-    Promise.all([startDueSends(), resumeStoppedSends()]).catch((e) =>
-      console.error("send scheduler:", e),
-    )
+    Promise.all([
+      startDueSends(),
+      resumeStoppedSends(),
+      // free address check of new / not yet checked contacts, a batch a tick
+      verifyContacts({ limit: 5000 }),
+    ]).catch((e) => console.error("send scheduler:", e))
   void run()
   setInterval(run, TICK_MS)
 }

@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { TRPCError } from "@trpc/server"
-import { prepareSend, runSendJob, SendError } from "@/lib/send-job"
-import { resumeSend, STALE_MS } from "@/lib/send-scheduler"
+import { prepareSend, SendError } from "@/lib/send-job"
+import { launch, resumeSend, STALE_MS } from "@/lib/send-scheduler"
 import { protectedProcedure, router } from "../init"
 
 const STOPPED = ["failed", "rate_limited", "cancelled"]
@@ -71,7 +71,7 @@ export const sendsRouter = router({
 
       // Runs in the background; progress is polled via `list`. Scheduled
       // jobs are started by send-scheduler.ts.
-      if (!input.scheduledAt) void runSendJob(job.id)
+      if (!input.scheduledAt) launch(job.id)
       return { jobId: job.id, total }
     }),
 
@@ -98,12 +98,19 @@ export const sendsRouter = router({
 
   cancel: protectedProcedure
     .input(z.object({ id: z.string() }))
-    .mutation(({ ctx, input }) =>
-      ctx.prisma.sendJob.updateMany({
-        where: { id: input.id, status: { in: ["running", "scheduled"] } },
+    .mutation(async ({ ctx, input }) => {
+      // Not started yet: done straight away.
+      await ctx.prisma.sendJob.updateMany({
+        where: { id: input.id, status: "scheduled" },
         data: { status: "cancelled", finishedAt: new Date() },
-      }),
-    ),
+      })
+      // Sending: its sender sees this after the current batch and sets
+      // finishedAt itself (see runSendJob); Resume waits for that.
+      await ctx.prisma.sendJob.updateMany({
+        where: { id: input.id, status: "running" },
+        data: { status: "cancelled" },
+      })
+    }),
 
   // For the overview: sends running now, and sends that stopped before
   // reaching everyone (failed, rate limited, cancelled) so they can resume.
@@ -115,7 +122,7 @@ export const sendsRouter = router({
           {
             status: { in: STOPPED },
             dismissed: false,
-            finishedAt: { gte: new Date(Date.now() - 30 * 86400000) },
+            updatedAt: { gte: new Date(Date.now() - 30 * 86400000) },
           },
         ],
       },

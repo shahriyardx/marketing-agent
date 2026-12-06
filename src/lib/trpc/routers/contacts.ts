@@ -127,9 +127,31 @@ export const contactsRouter = router({
           lastName: input.lastName,
           email: input.email,
           phone: input.phone ?? null,
+          // check the address again (it may have changed)
+          emailCheckedAt: null,
+          emailOkAt: null,
+          invalidAt: null,
+          invalidReason: null,
+          riskyReason: null,
         },
       })
     }),
+
+  // "Looked at it, the address is fine": send to it, never flag it again.
+  markEmailOk: protectedProcedure
+    .input(z.object({ ids: z.array(z.string()).min(1).max(50000) }))
+    .mutation(({ ctx, input }) =>
+      ctx.prisma.contact.updateMany({
+        where: { id: { in: input.ids } },
+        data: {
+          emailOkAt: new Date(),
+          emailCheckedAt: new Date(),
+          invalidAt: null,
+          invalidReason: null,
+          riskyReason: null,
+        },
+      }),
+    ),
 
   delete: protectedProcedure
     .input(z.object({ id: z.string() }))
