@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma"
 import type { Prisma } from "../../generated/prisma/client"
 import { CHECK_BATCH, CHECK_EVERY_MS, verifyContacts } from "@/lib/email-check"
+import { checkMailboxes, MAILBOX_EVERY_MS } from "@/lib/mailbox-check"
 import { checkCanSend, prepareSend, runSendJob } from "@/lib/send-job"
 
 const TICK_MS = 30_000
@@ -146,4 +147,9 @@ export function startSendScheduler() {
     )
   void check()
   setInterval(check, CHECK_EVERY_MS)
+
+  // Then ask each address's mail server if the mailbox exists (slow).
+  const ask = () =>
+    checkMailboxes().catch((e) => console.error("mailbox check:", e))
+  setInterval(ask, MAILBOX_EVERY_MS)
 }

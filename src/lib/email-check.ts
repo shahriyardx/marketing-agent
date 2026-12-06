@@ -205,12 +205,16 @@ function likelyTypo(domain: string) {
 
 const resolver = new Resolver({ timeout: 4000, tries: 2 })
 type MxResult = "ok" | "none" | "nodomain" | "unknown" | "throwaway"
-const g = globalThis as { __mxCache?: Map<string, { r: MxResult; at: number }> }
+type MxEntry = { r: MxResult; hosts: string[]; at: number }
+const g = globalThis as { __mxCache?: Map<string, MxEntry> }
 g.__mxCache ??= new Map()
 const mxCache = g.__mxCache
 const MX_TTL = 6 * 3600_000
 
-async function lookupMx(domain: string): Promise<MxResult> {
+async function lookupMx(
+  domain: string,
+): Promise<{ r: MxResult; hosts: string[] }> {
+  const only = (r: MxResult) => ({ r, hosts: [] })
   try {
     const mx = await resolver.resolveMx(domain)
     // RFC 7505 "null MX": the domain says it takes no email
@@ -218,29 +222,45 @@ async function lookupMx(domain: string): Promise<MxResult> {
       mx.length === 0 ||
       mx.every((m) => m.exchange === "" || m.exchange === ".")
     )
-      return "none"
-    return mx.some((m) => isTempMailServer(m.exchange)) ? "throwaway" : "ok"
+      return only("none")
+    const hosts = mx
+      .sort((a, b) => a.priority - b.priority)
+      .map((m) => m.exchange.toLowerCase())
+    return {
+      r: hosts.some(isTempMailServer) ? "throwaway" : "ok",
+      hosts,
+    }
   } catch (e) {
     const code = (e as { code?: string }).code
-    if (code === "ENOTFOUND") return "nodomain"
-    if (code !== "ENODATA") return "unknown"
+    if (code === "ENOTFOUND") return only("nodomain")
+    if (code !== "ENODATA") return only("unknown")
     // No MX record: mail goes to the domain's own address, if it has one.
     try {
       await resolver.resolve4(domain)
-      return "ok"
+      return { r: "ok", hosts: [domain] }
     } catch (e2) {
       const c2 = (e2 as { code?: string }).code
-      return c2 === "ENODATA" || c2 === "ENOTFOUND" ? "none" : "unknown"
+      return only(c2 === "ENODATA" || c2 === "ENOTFOUND" ? "none" : "unknown")
     }
   }
 }
 
-async function mailServer(domain: string) {
+async function mxEntry(domain: string) {
   const hit = mxCache.get(domain)
-  if (hit && Date.now() - hit.at < MX_TTL) return hit.r
-  const r = await lookupMx(domain)
-  if (r !== "unknown") mxCache.set(domain, { r, at: Date.now() })
-  return r
+  if (hit && Date.now() - hit.at < MX_TTL) return hit
+  const e = { ...(await lookupMx(domain)), at: Date.now() }
+  if (e.r !== "unknown") mxCache.set(domain, e)
+  return e
+}
+
+async function mailServer(domain: string) {
+  return (await mxEntry(domain)).r
+}
+
+/** The domain's mail servers, best first (empty if it takes no mail). */
+export async function mailHosts(domain: string) {
+  const e = await mxEntry(domain)
+  return e.r === "ok" ? e.hosts : []
 }
 
 // ---- domains that bounce for you
@@ -374,7 +394,11 @@ function generatedLooking(email: string) {
   // Apple "Hide My Email" (word.word_x1@icloud.com) and similar relays:
   // forward to someone until switched off, then bounce.
   if (
-    (domain === "icloud.com" && /^[a-z]+\.[a-z]+_[a-z0-9]{2}$/.test(local)) ||
+    (domain === "icloud.com" &&
+      (/^[a-z]+([._-][a-z]+){1,2}[._-](0[0-9a-z]|[0-9][a-z]|[a-z][0-9])$/.test(
+        local,
+      ) ||
+        /^[0-9]{2}([._-][a-z]+){2}$/.test(local))) ||
     domain === "hidingmail.com"
   )
     return "Hidden relay address (may be switched off)"
@@ -410,8 +434,12 @@ function nameMismatch(email: string, first: string, last: string) {
     .split(/[^a-z]+/)
     .filter((n) => n.length >= 3)
   if (names.length === 0) return null
+  // Same start counts too: nicknames and spellings (misha / mikhail is not,
+  // but igor / igro, tuncay / tunjay, smirnaff / smirnov are).
   const related = parts.some((p) =>
-    names.some((n) => p.includes(n) || n.includes(p)),
+    names.some(
+      (n) => p.includes(n) || n.includes(p) || p.slice(0, 3) === n.slice(0, 3),
+    ),
   )
   return related ? null : "Name doesn't match the address"
 }

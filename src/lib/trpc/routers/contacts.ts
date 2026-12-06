@@ -11,6 +11,7 @@ import {
   verifyContacts,
 } from "@/lib/email-check"
 import { syncSuppressions } from "@/lib/mailgun-suppressions"
+import { mailboxCheckState, mailboxTodo } from "@/lib/mailbox-check"
 import { protectedProcedure, router } from "../init"
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -138,6 +139,8 @@ export const contactsRouter = router({
           invalidAt: null,
           invalidReason: null,
           riskyReason: null,
+          mailboxCheckedAt: null,
+          mailboxResult: null,
         },
       })
     }),
@@ -145,12 +148,22 @@ export const contactsRouter = router({
   // "Looked at it, the address is fine": send to it, never flag it again.
   // Progress of the background address check (src/lib/email-check.ts).
   checkStatus: protectedProcedure.query(async ({ ctx }) => {
-    const [total, checked, last] = await Promise.all([
+    const [total, checked, last, asked, todo, missing] = await Promise.all([
       ctx.prisma.contact.count(),
       ctx.prisma.contact.count({ where: { emailCheckedAt: { not: null } } }),
       ctx.prisma.contact.aggregate({ _max: { emailCheckedAt: true } }),
+      ctx.prisma.contact.count({ where: { mailboxCheckedAt: { not: null } } }),
+      mailboxTodo(),
+      ctx.prisma.contact.count({
+        where: { mailboxResult: "missing", emailOkAt: null },
+      }),
     ])
-    return { total, checked, lastCheckedAt: last._max.emailCheckedAt }
+    return {
+      total,
+      checked,
+      lastCheckedAt: last._max.emailCheckedAt,
+      mailbox: { ...mailboxCheckState(), asked, todo, missing },
+    }
   }),
 
   // Check every address again (except ones a person marked OK), e.g. after
@@ -158,7 +171,11 @@ export const contactsRouter = router({
   recheckAll: protectedProcedure.mutation(async ({ ctx }) => {
     const { count } = await ctx.prisma.contact.updateMany({
       where: { emailOkAt: null },
-      data: { emailCheckedAt: null },
+      data: {
+        emailCheckedAt: null,
+        mailboxCheckedAt: null,
+        mailboxResult: null,
+      },
     })
     forgetBouncingDomains()
     void verifyContacts({ limit: CHECK_BATCH }).catch(() => {})

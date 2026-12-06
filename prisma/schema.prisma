@@ -215,6 +215,11 @@ model Contact {
   emailCheckedAt     DateTime?
   // A person looked and said the address is fine: never flagged again.
   emailOkAt          DateTime?
+  // Asked the address's mail server "does this mailbox exist?" (see
+  // src/lib/mailbox-check.ts): ok | missing | catch-all | unknown | skipped.
+  // "missing" also sets invalidAt.
+  mailboxCheckedAt   DateTime?
+  mailboxResult      String?
   sends              EmailSend[]
   lists              ContactListMember[]
   createdAt          DateTime  @default(now())
@@ -222,6 +227,7 @@ model Contact {
 
   @@unique([email])
   @@index([emailCheckedAt])
+  @@index([mailboxCheckedAt])
   @@map("contact")
 }
 

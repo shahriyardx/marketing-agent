@@ -8,6 +8,25 @@ import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { timeAgo } from "./status"
 
+type Mailbox = {
+  enabled: boolean
+  port25: { ok: boolean; error?: string } | null
+  paused: string[]
+  asked: number
+  todo: number
+  missing: number
+}
+
+/** Second step: asking mail servers whether each mailbox exists. */
+function MailboxLine({ m }: { m: Mailbox }) {
+  const text = !m.enabled
+    ? "Mailbox check is off (MAILBOX_CHECK=off)."
+    : m.port25 && !m.port25.ok
+      ? "Mailbox check can't run: this server can't reach mail servers (port 25 blocked by the host)."
+      : `Mailbox check: ${m.asked.toLocaleString()} asked, ${m.todo.toLocaleString()} to go, ${m.missing.toLocaleString()} don't exist.${m.paused.length ? ` Paused (server asked us to slow down): ${m.paused.join(", ")}.` : ""}`
+  return <span className="basis-full">{text}</span>
+}
+
 /** Progress of the background address check, with "Recheck all". */
 export function AddressCheckBar() {
   const utils = trpc.useUtils()
@@ -47,6 +66,7 @@ export function AddressCheckBar() {
         are checked within a minute.
         {data.lastCheckedAt && ` Last check ${timeAgo(data.lastCheckedAt)}.`}
       </span>
+      <MailboxLine m={data.mailbox} />
       <Button
         variant="ghost"
         size="sm"
