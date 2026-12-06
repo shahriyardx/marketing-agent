@@ -53,6 +53,7 @@ import {
   SendDialog,
 } from "./dialogs"
 import { contactStatus, timeAgo } from "./status"
+import { AddressCheckBar } from "./address-check-bar"
 
 const PAGE_SIZES = [50, 100, 250, 500, 1000]
 
@@ -303,6 +304,10 @@ export default function ContactsPage() {
                   </button>
                 ))}
               </div>
+
+              {(status === "invalid" || status === "risky") && (
+                <AddressCheckBar />
+              )}
 
               <div className="flex flex-wrap items-center gap-2">
                 <div className="relative w-full max-w-[300px]">

@@ -168,6 +168,11 @@ async function mailServer(domain: string) {
 const g2 = globalThis as { __badDomains?: { set: Set<string>; at: number } }
 const BAD_TTL = 10 * 60_000
 
+/** Next check recomputes the bouncing domains (and sweeps all contacts). */
+export function forgetBouncingDomains() {
+  g2.__badDomains = undefined
+}
+
 /** `fresh`: just recomputed (then already-checked contacts get swept too). */
 async function bouncingDomains() {
   if (g2.__badDomains && Date.now() - g2.__badDomains.at < BAD_TTL)

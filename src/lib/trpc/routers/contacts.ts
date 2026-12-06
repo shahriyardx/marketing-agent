@@ -5,6 +5,7 @@ import {
   type ContactStatus,
   STATUS_TABS,
 } from "@/lib/contact-filter"
+import { forgetBouncingDomains, verifyContacts } from "@/lib/email-check"
 import { syncSuppressions } from "@/lib/mailgun-suppressions"
 import { protectedProcedure, router } from "../init"
 
@@ -138,6 +139,28 @@ export const contactsRouter = router({
     }),
 
   // "Looked at it, the address is fine": send to it, never flag it again.
+  // Progress of the background address check (src/lib/email-check.ts).
+  checkStatus: protectedProcedure.query(async ({ ctx }) => {
+    const [total, checked, last] = await Promise.all([
+      ctx.prisma.contact.count(),
+      ctx.prisma.contact.count({ where: { emailCheckedAt: { not: null } } }),
+      ctx.prisma.contact.aggregate({ _max: { emailCheckedAt: true } }),
+    ])
+    return { total, checked, lastCheckedAt: last._max.emailCheckedAt }
+  }),
+
+  // Check every address again (except ones a person marked OK), e.g. after
+  // more bounces came in. The background check works through them.
+  recheckAll: protectedProcedure.mutation(async ({ ctx }) => {
+    const { count } = await ctx.prisma.contact.updateMany({
+      where: { emailOkAt: null },
+      data: { emailCheckedAt: null },
+    })
+    forgetBouncingDomains()
+    void verifyContacts({ limit: 5000 }).catch(() => {})
+    return { queued: count }
+  }),
+
   markEmailOk: protectedProcedure
     .input(z.object({ ids: z.array(z.string()).min(1).max(50000) }))
     .mutation(({ ctx, input }) =>

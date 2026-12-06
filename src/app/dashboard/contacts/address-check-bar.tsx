@@ -1,0 +1,62 @@
+"use client"
+
+import { useEffect } from "react"
+import { RefreshCwIcon } from "lucide-react"
+
+import { trpc } from "@/lib/trpc/client"
+import { cn } from "@/lib/utils"
+import { Button } from "@/components/ui/button"
+import { timeAgo } from "./status"
+
+/** Progress of the background address check, with "Recheck all". */
+export function AddressCheckBar() {
+  const utils = trpc.useUtils()
+  const { data } = trpc.contacts.checkStatus.useQuery(undefined, {
+    refetchInterval: (q) =>
+      q.state.data && q.state.data.checked < q.state.data.total ? 5000 : 30000,
+  })
+  const recheck = trpc.contacts.recheckAll.useMutation({
+    onSuccess: () => utils.contacts.checkStatus.invalidate(),
+  })
+
+  // New results in: refresh the tab counts and the table.
+  const checked = data?.checked
+  useEffect(() => {
+    if (checked !== undefined) utils.contacts.invalidate()
+  }, [checked, utils])
+
+  if (!data) return null
+  const running = data.checked < data.total
+  const pct = data.total ? Math.floor((data.checked / data.total) * 100) : 100
+
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border bg-card px-3.5 py-2.5 text-xs text-muted-foreground">
+      <span
+        className={cn(
+          "size-1.5 rounded-full",
+          running ? "animate-pulse bg-primary" : "bg-success",
+        )}
+      />
+      <span className="text-foreground">
+        {running
+          ? `Checking addresses: ${data.checked.toLocaleString()} of ${data.total.toLocaleString()} (${pct}%)`
+          : `All ${data.total.toLocaleString()} addresses checked`}
+      </span>
+      <span>
+        Runs in the background every 30 seconds, 5,000 at a time. New contacts
+        are checked within a minute.
+        {data.lastCheckedAt && ` Last check ${timeAgo(data.lastCheckedAt)}.`}
+      </span>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="ml-auto"
+        disabled={recheck.isPending || running}
+        onClick={() => recheck.mutate()}
+      >
+        <RefreshCwIcon className={cn(recheck.isPending && "animate-spin")} />
+        Recheck all
+      </Button>
+    </div>
+  )
+}
