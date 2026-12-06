@@ -247,12 +247,32 @@ async function mapLimit<T, R>(items: T[], n: number, fn: (t: T) => Promise<R>) {
   return out
 }
 
+/** Contacts checked per background round (every 30s, see send-scheduler.ts). */
+export const CHECK_BATCH = 10_000
+
+const g3 = globalThis as { __checkRunning?: boolean }
+
 /**
  * Checks contacts not checked yet (all, or just `ids`) and stores the result.
  * Also blocks unchecked-before contacts at domains that turned out to bounce.
  * Returns how many were checked and how many were found invalid.
  */
 export async function verifyContacts(opts: { ids?: string[]; limit?: number }) {
+  // A background round still going (a big batch can take over 30s): skip
+  // this one instead of checking the same contacts twice. Sends (with ids)
+  // always run.
+  if (!opts.ids) {
+    if (g3.__checkRunning) return { checked: 0, invalid: 0 }
+    g3.__checkRunning = true
+  }
+  try {
+    return await verifyBatch(opts)
+  } finally {
+    if (!opts.ids) g3.__checkRunning = false
+  }
+}
+
+async function verifyBatch(opts: { ids?: string[]; limit?: number }) {
   const { set: bad, fresh } = await bouncingDomains()
   const contacts = await prisma.contact.findMany({
     where: {

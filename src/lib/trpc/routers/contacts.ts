@@ -5,7 +5,11 @@ import {
   type ContactStatus,
   STATUS_TABS,
 } from "@/lib/contact-filter"
-import { forgetBouncingDomains, verifyContacts } from "@/lib/email-check"
+import {
+  CHECK_BATCH,
+  forgetBouncingDomains,
+  verifyContacts,
+} from "@/lib/email-check"
 import { syncSuppressions } from "@/lib/mailgun-suppressions"
 import { protectedProcedure, router } from "../init"
 
@@ -157,7 +161,7 @@ export const contactsRouter = router({
       data: { emailCheckedAt: null },
     })
     forgetBouncingDomains()
-    void verifyContacts({ limit: 5000 }).catch(() => {})
+    void verifyContacts({ limit: CHECK_BATCH }).catch(() => {})
     return { queued: count }
   }),
 

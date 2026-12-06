@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma"
 import type { Prisma } from "../../generated/prisma/client"
-import { verifyContacts } from "@/lib/email-check"
+import { CHECK_BATCH, verifyContacts } from "@/lib/email-check"
 import { checkCanSend, prepareSend, runSendJob } from "@/lib/send-job"
 
 const TICK_MS = 30_000
@@ -136,7 +136,7 @@ export function startSendScheduler() {
       startDueSends(),
       resumeStoppedSends(),
       // free address check of new / not yet checked contacts, a batch a tick
-      verifyContacts({ limit: 5000 }),
+      verifyContacts({ limit: CHECK_BATCH }),
     ]).catch((e) => console.error("send scheduler:", e))
   void run()
   setInterval(run, TICK_MS)
