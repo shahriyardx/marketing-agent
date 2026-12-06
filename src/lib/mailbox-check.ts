@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto"
-import { connect } from "node:net"
+import { lookup } from "node:dns/promises"
+import { BlockList, connect } from "node:net"
 import { prisma } from "@/lib/prisma"
 import { mailHosts } from "@/lib/email-check"
 
@@ -51,29 +52,96 @@ const heloName = () => {
   }
 }
 
+// A sign-up can pick a domain whose mail server points inside our network
+// (127.0.0.1, 10.x, cloud metadata at 169.254.169.254). Never connect there.
+const PRIVATE = new BlockList()
+for (const [net, bits] of [
+  ["0.0.0.0", 8],
+  ["10.0.0.0", 8],
+  ["100.64.0.0", 10],
+  ["127.0.0.0", 8],
+  ["169.254.0.0", 16],
+  ["172.16.0.0", 12],
+  ["192.0.0.0", 24],
+  ["192.168.0.0", 16],
+  ["198.18.0.0", 15],
+  ["224.0.0.0", 3],
+] as const)
+  PRIVATE.addSubnet(net, bits, "ipv4")
+for (const [net, bits] of [
+  ["::", 127], // :: and ::1
+  ["::ffff:0:0", 96], // IPv4 written as IPv6
+  ["64:ff9b::", 96], // NAT64
+  ["fc00::", 7],
+  ["fe80::", 10],
+  ["ff00::", 8],
+] as const)
+  PRIVATE.addSubnet(net, bits, "ipv6")
+// Fake mail servers on 127.0.0.x in tests only.
+const allowPrivate = () => process.env.MAILBOX_TEST_ALLOW_PRIVATE === "1"
+
+/** First public address of a mail server, or null. */
+async function publicAddress(host: string) {
+  try {
+    const all = await lookup(host, { all: true })
+    const ok = all.find(
+      (a) =>
+        allowPrivate() ||
+        !PRIVATE.check(a.address, `ipv${a.family}` as "ipv4" | "ipv6"),
+    )
+    return ok?.address ?? null
+  } catch {
+    return null
+  }
+}
+
+/** Longest a whole conversation may take, and most it may send us. */
+const SESSION_MS = 30_000
+const MAX_BYTES = 64 * 1024
+
+type Asked =
+  | { replies: Reply[] }
+  | { error: string; code?: number; skip?: boolean }
+
 /** One SMTP conversation. Returns one reply per address, or an error. */
-export function askServer(
+export async function askServer(
   host: string,
   addresses: string[],
   port = Number(process.env.MAILBOX_SMTP_PORT ?? 25), // other port: tests only
-): Promise<{ replies: Reply[] } | { error: string; code?: number }> {
-  return new Promise((resolve) => {
-    const sock = connect({ host, port })
+): Promise<Asked> {
+  const ip = await publicAddress(host)
+  if (!ip) return { error: `no public address for ${host}`, skip: true }
+  return converse(ip, addresses, port)
+}
+
+function converse(ip: string, addresses: string[], port: number) {
+  return new Promise<Asked>((resolve) => {
+    // connect to the checked IP itself (a second DNS answer could differ)
+    const sock = connect({ host: ip, port })
     sock.setEncoding("utf8")
     sock.setTimeout(20_000)
+    // hard limit: a server that drips bytes never hits the idle timeout
+    const deadline = setTimeout(
+      () => finish({ error: "took too long" }),
+      SESSION_MS,
+    )
+    let received = 0
     let buf = ""
     let lines: string[] = []
     let waiting: ((r: Reply) => void) | null = null
     const queue: Reply[] = []
     let done = false
-    const finish = (v: Awaited<ReturnType<typeof askServer>>) => {
+    const finish = (v: Asked) => {
       if (done) return
       done = true
+      clearTimeout(deadline)
       sock.destroy()
       resolve(v)
       waiting?.({ code: 0, text: "closed" }) // unblock the conversation below
     }
     sock.on("data", (d: string) => {
+      received += d.length
+      if (received > MAX_BYTES) return finish({ error: "reply too long" })
       buf += d
       for (let i = buf.indexOf("\n"); i >= 0; i = buf.indexOf("\n")) {
         const line = buf.slice(0, i).replace(/\r$/, "")
@@ -205,6 +273,14 @@ async function askHost(host: string, contacts: C[], until: number) {
     // a made-up address per domain: tells catch-all and honest servers apart
     const fakes = domains.map((d) => `zz${randomBytes(6).toString("hex")}@${d}`)
     const r = await askServer(host, [...fakes, ...batch.map((c) => c.email)])
+    if ("error" in r && r.skip) {
+      // mail server points somewhere we never connect to
+      await save(
+        contacts.map((c) => c.id),
+        "skipped",
+      )
+      return
+    }
     if ("error" in r) {
       // refused or throttled: leave these for later, give the server a rest
       state.paused.set(host, Date.now() + PAUSE_MS)
