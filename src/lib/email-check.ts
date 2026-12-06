@@ -18,7 +18,8 @@ type Verdict = { invalid?: string; risky?: string }
 const DISPOSABLE = new Set<string>(disposableList)
 const DISPOSABLE_WILDCARDS = disposableWildcards as string[]
 
-// Big providers: bounces there are per mailbox, never "the whole domain".
+// Big providers (also typo targets): bounces there are per mailbox, never
+// "the whole domain".
 const PROVIDERS = [
   "gmail.com",
   "googlemail.com",
@@ -43,6 +44,61 @@ const PROVIDERS = [
   "hotmail.co.uk",
 ]
 const PROVIDER_SET = new Set(PROVIDERS)
+
+// Other real email providers: never "a typo of gmail.com", never blocked as a
+// whole domain (one bounce there says nothing about the other users).
+const OTHER_PROVIDERS = new Set([
+  "mailo.com",
+  "mailbox.org",
+  "posteo.de",
+  "web.de",
+  "t-online.de",
+  "freenet.de",
+  "gmx.net",
+  "gmx.at",
+  "gmx.ch",
+  "mail.ru",
+  "yandex.ru",
+  "orange.fr",
+  "free.fr",
+  "sfr.fr",
+  "laposte.net",
+  "libero.it",
+  "virgilio.it",
+  "tiscali.it",
+  "wp.pl",
+  "o2.pl",
+  "interia.pl",
+  "seznam.cz",
+  "btinternet.com",
+  "sky.com",
+  "comcast.net",
+  "verizon.net",
+  "att.net",
+  "cox.net",
+  "charter.net",
+  "rocketmail.com",
+  "rediffmail.com",
+  "qq.com",
+  "163.com",
+  "naver.com",
+  "fastmail.com",
+  "tutanota.com",
+  "tuta.io",
+  "pm.me",
+  "hey.com",
+  "bigpond.com",
+  "shaw.ca",
+  "rogers.com",
+  "telus.net",
+  "sympatico.ca",
+])
+// Country versions: yahoo.fr, hotmail.de, outlook.es, gmx.de...
+const PROVIDER_FAMILY =
+  /^(yahoo|ymail|hotmail|outlook|live|msn|aol|gmx|icloud)\.[a-z.]+$/
+
+const isRealProvider = (d: string) =>
+  PROVIDER_SET.has(d) || OTHER_PROVIDERS.has(d) || PROVIDER_FAMILY.test(d)
 
 const ROLE = new Set([
   "admin",
@@ -97,28 +153,34 @@ function isDisposable(domain: string) {
   )
 }
 
+/** Typing mistakes between two strings; swapped neighbours (ia/ai) count 1. */
 function editDistance(a: string, b: string) {
-  let prev = Array.from({ length: b.length + 1 }, (_, i) => i)
-  for (let i = 1; i <= a.length; i++) {
-    const cur = [i]
-    for (let j = 1; j <= b.length; j++)
-      cur[j] = Math.min(
-        prev[j] + 1,
-        cur[j - 1] + 1,
-        prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
+  const d = Array.from({ length: a.length + 1 }, (_, i) =>
+    Array.from({ length: b.length + 1 }, (_, j) =>
+      i === 0 ? j : j === 0 ? i : 0,
+    ),
+  )
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++) {
+      d[i][j] = Math.min(
+        d[i - 1][j] + 1,
+        d[i][j - 1] + 1,
+        d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
       )
-    prev = cur
-  }
-  return prev[b.length]
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1])
+        d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1)
+    }
+  return d[a.length][b.length]
 }
 
-/** "gmial.com" -> "gmail.com" */
+/**
+ * One typing mistake away from a big provider: gmial.com, gmai.com,
+ * gmail.con -> gmail.com. Not two: that also hits real providers
+ * (mailo.com is two away from gmail.com).
+ */
 function likelyTypo(domain: string) {
-  if (PROVIDER_SET.has(domain)) return null
-  return (
-    PROVIDERS.find((p) => editDistance(domain, p) <= (p.length > 8 ? 2 : 1)) ??
-    null
-  )
+  if (isRealProvider(domain)) return null
+  return PROVIDERS.find((p) => editDistance(domain, p) === 1) ?? null
 }
 
 // ---- mail server lookup, cached per domain
@@ -188,7 +250,7 @@ async function bouncingDomains() {
     HAVING count(*) FILTER (WHERE c."bouncedAt" IS NOT NULL) >= 3
        AND count(*) FILTER (WHERE c."bouncedAt" IS NOT NULL) * 2 >= count(*)`
   const set = new Set(
-    rows.map((r) => r.domain).filter((d) => !PROVIDER_SET.has(d)),
+    rows.map((r) => r.domain).filter((d) => !isRealProvider(d)),
   )
   g2.__badDomains = { set, at: Date.now() }
   return { set, fresh: true }
@@ -315,6 +377,34 @@ type ContactToCheck = {
   phone: string | null
 }
 
+/**
+ * The address is clearly someone's "first.last" name, and it shares nothing
+ * with the contact's name: "Thora Fadel" <geovanni.mayer@...>. Bots fill
+ * forms from fake-name generators and pick name and address separately.
+ */
+function nameMismatch(email: string, first: string, last: string) {
+  const plain = (s: string) =>
+    s
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+  const local = plain(email.split("@")[0].split("+")[0])
+  if (!/[._-]/.test(local)) return null
+  const parts = local
+    .split(/[._-]+/)
+    .map((p) => p.replace(/[^a-z]/g, ""))
+    .filter((p) => p.length >= 3)
+  if (parts.length < 2) return null
+  const names = plain(`${first} ${last}`)
+    .split(/[^a-z]+/)
+    .filter((n) => n.length >= 3)
+  if (names.length === 0) return null
+  const related = parts.some((p) =>
+    names.some((n) => p.includes(n) || n.includes(p)),
+  )
+  return related ? null : "Name doesn't match the address"
+}
+
 /** checkEmail, then the fake sign-up signs. */
 export async function checkContact(
   c: ContactToCheck,
@@ -325,6 +415,7 @@ export async function checkContact(
   const sign =
     fakeName(c.firstName, c.lastName) ??
     generatedLooking(c.email) ??
+    nameMismatch(c.email, c.firstName, c.lastName) ??
     fakePhone(c.phone)
   return sign ? { risky: sign } : {}
 }
