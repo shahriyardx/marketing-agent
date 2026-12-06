@@ -245,7 +245,11 @@ export function TemplateForm({
                 title="Email preview"
                 className="w-full bg-white"
                 style={{ height: "calc(100dvh - 260px)", border: "none" }}
-                sandbox=""
+                // allow-scripts: browser extensions inject scripts into frames,
+                // and some hide the page until theirs runs (blank preview).
+                // Still isolated: no allow-same-origin, so no cookies or app
+                // access; no popups or top navigation.
+                sandbox="allow-scripts"
               />
             </section>
           </div>
