@@ -1,7 +1,10 @@
 import { z } from "zod"
 import { TRPCError } from "@trpc/server"
 import { prepareSend, runSendJob, SendError } from "@/lib/send-job"
+import { resumeSend, STALE_MS } from "@/lib/send-scheduler"
 import { protectedProcedure, router } from "../init"
+
+const STOPPED = ["failed", "rate_limited", "cancelled"]
 
 export const sendsRouter = router({
   start: protectedProcedure
@@ -101,6 +104,44 @@ export const sendsRouter = router({
         data: { status: "cancelled", finishedAt: new Date() },
       }),
     ),
+
+  // For the overview: sends running now, and sends that stopped before
+  // reaching everyone (failed, rate limited, cancelled) so they can resume.
+  overview: protectedProcedure.query(async ({ ctx }) => {
+    const rows = await ctx.prisma.sendJob.findMany({
+      where: {
+        OR: [
+          { status: "running" },
+          {
+            status: { in: STOPPED },
+            dismissed: false,
+            finishedAt: { gte: new Date(Date.now() - 30 * 86400000) },
+          },
+        ],
+      },
+      orderBy: { createdAt: "desc" },
+      take: 20,
+      omit: { contactIds: true, errors: true },
+    })
+    const staleBefore = Date.now() - STALE_MS
+    return {
+      running: rows
+        .filter((j) => j.status === "running")
+        // no progress for a while: the app restarted, auto-resume picks it up
+        .map((j) => ({ ...j, stalled: j.updatedAt.getTime() < staleBefore })),
+      stopped: rows.filter(
+        (j) => j.status !== "running" && j.sent + j.failed < j.total,
+      ),
+    }
+  }),
+
+  // Carries on with a stopped send; skips whoever it already reached.
+  resume: protectedProcedure
+    .input(z.object({ id: z.string() }))
+    .mutation(async ({ input }) => {
+      const error = await resumeSend(input.id, { status: { in: STOPPED } })
+      if (error) throw new TRPCError({ code: "BAD_REQUEST", message: error })
+    }),
 
   dismiss: protectedProcedure
     .input(z.object({ id: z.string() }))

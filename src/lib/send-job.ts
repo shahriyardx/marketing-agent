@@ -25,12 +25,13 @@ type Recipients = {
 export class SendError extends Error {}
 
 /**
- * Checks the campaign can send at `at`, refreshes the Mailgun block lists and
- * counts who will get it. Used by "send now" and by the scheduler at run time.
+ * The gate every send passes before emailing anyone: new, scheduled or
+ * resumed. Checks the campaign can send at `at` and refreshes the Mailgun
+ * block lists. Throws SendError with a message for the user.
  */
-export async function prepareSend(r: Recipients, at = new Date()) {
+export async function checkCanSend(campaignId: string, at = new Date()) {
   const campaign = await prisma.campaign.findUnique({
-    where: { id: r.campaignId },
+    where: { id: campaignId },
     include: { mailgunAccount: true, template: true },
   })
   if (!campaign) throw new SendError("Campaign not found")
@@ -51,6 +52,15 @@ export async function prepareSend(r: Recipients, at = new Date()) {
     throw new SendError(
       `Could not read Mailgun block lists (${sync.errors.join("; ")}). Fix or disable that Mailgun account, then try again.`,
     )
+  return campaign
+}
+
+/**
+ * checkCanSend, then counts who will get it. Used by "send now" and by the
+ * scheduler at run time.
+ */
+export async function prepareSend(r: Recipients, at = new Date()) {
+  const campaign = await checkCanSend(r.campaignId, at)
 
   const skip = r.skipAlreadySent ? [{ NOT: alreadySent(r.campaignId) }] : []
   const total = await prisma.contact.count({

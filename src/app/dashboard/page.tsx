@@ -5,6 +5,7 @@ import { PageBody, PageHeader } from "@/components/page-header"
 import { Button } from "@/components/ui/button"
 import { timeAgo } from "./contacts/status"
 import { ContactChart } from "./contact-charts"
+import { SendJobsPanel } from "./send-jobs-panel"
 import type { Metadata } from "next"
 
 export const metadata: Metadata = {
@@ -241,6 +242,7 @@ export default async function DashboardPage() {
         </Button>
       </PageHeader>
       <PageBody className="gap-5">
+        <SendJobsPanel />
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <Stat
             label="Contacts"
