@@ -43,7 +43,7 @@ export function AddressCheckBar() {
           : `All ${data.total.toLocaleString()} addresses checked`}
       </span>
       <span>
-        Runs in the background every 30 seconds, 10,000 at a time. New contacts
+        Runs in the background every 10 seconds, 10,000 at a time. New contacts
         are checked within a minute.
         {data.lastCheckedAt && ` Last check ${timeAgo(data.lastCheckedAt)}.`}
       </span>

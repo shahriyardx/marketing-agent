@@ -1,4 +1,5 @@
 import { Resolver } from "node:dns/promises"
+import { isValidPhoneNumber } from "libphonenumber-js"
 import disposableList from "disposable-email-domains/index.json"
 import disposableWildcards from "disposable-email-domains/wildcard.json"
 import { prisma } from "@/lib/prisma"
@@ -233,6 +234,101 @@ export async function checkEmail(
   return {}
 }
 
+// ---- fake sign-up signs (name, address shape, phone)
+// Learned from a real list of bounced sign-ups. Each one alone can hit a real
+// person now and then (r2d2fan@...), so they only mark "risky": not sent to
+// until someone looks and clicks Mark as OK.
+
+const PLACEHOLDER_NAMES = new Set([
+  "noname",
+  "nobame",
+  "nobody",
+  "unknown",
+  "none",
+  "test",
+  "asdf",
+  "xxx",
+  "user",
+  "name",
+])
+// Left-hand keyboard letters, typed as filler: "Dadfa Zdfadf", "Fsfgs".
+const KEYBOARD_LEFT = /^[asdfgzxcvqwert]+$/
+const KEYBOARD_PAIRS = /(df|sd|fs|fd|cv|zx|xc|gf)/
+
+function fakeName(first: string, last: string) {
+  const parts = `${first} ${last}`.toLowerCase().split(/\s+/).filter(Boolean)
+  if (parts.some((p) => PLACEHOLDER_NAMES.has(p))) return "Placeholder name"
+  if (parts.length > 0 && parts.every((p) => p.length <= 1))
+    return "One-letter name"
+  if (
+    parts.some(
+      (p) => p.length >= 4 && KEYBOARD_LEFT.test(p) && KEYBOARD_PAIRS.test(p),
+    )
+  )
+    return "Name looks like keyboard mashing"
+  return null
+}
+
+const isLetter = (c: string) => c >= "a" && c <= "z"
+const isDigit = (c: string) => c >= "0" && c <= "9"
+
+function generatedLooking(email: string) {
+  const [rawLocal, domain] = email.toLowerCase().split("@")
+  const local = rawLocal.split("+")[0]
+  let switches = 0 // letter<->digit changes: t30dlq46hg has 4
+  for (let i = 1; i < local.length; i++) {
+    const a = local[i - 1]
+    const b = local[i]
+    if ((isLetter(a) && isDigit(b)) || (isDigit(a) && isLetter(b))) switches++
+  }
+  if (switches >= 3 || (switches >= 2 && local.length <= 9))
+    return "Address looks machine-made (letters and digits mixed)"
+  // 5+ consonants in a row (jwxzz, rdftr); "sch" counts as one (schmidt)
+  const letters = local.replace(/[^a-z]/g, "").replaceAll("sch", "s")
+  if (/[bcdfghjklmnpqrstvwxz]{5,}/.test(letters))
+    return "Address looks machine-made (unpronounceable)"
+  if (local.split(".").filter((s) => s.length === 1).length >= 3)
+    return "Address has odd dots (like g.m.a.i.l)"
+  // Apple "Hide My Email" (word.word_x1@icloud.com) and similar relays:
+  // forward to someone until switched off, then bounce.
+  if (
+    (domain === "icloud.com" && /^[a-z]+\.[a-z]+_[a-z0-9]{2}$/.test(local)) ||
+    domain === "hidingmail.com"
+  )
+    return "Hidden relay address (may be switched off)"
+  return null
+}
+
+function fakePhone(phone: string | null) {
+  const p = phone?.trim()
+  if (!p) return null
+  // Only full international numbers can be judged (+1..., +44...).
+  if (p.startsWith("+") && !isValidPhoneNumber(p))
+    return "Phone number can't exist"
+  return null
+}
+
+type ContactToCheck = {
+  email: string
+  firstName: string
+  lastName: string
+  phone: string | null
+}
+
+/** checkEmail, then the fake sign-up signs. */
+export async function checkContact(
+  c: ContactToCheck,
+  badDomains: Set<string>,
+): Promise<Verdict> {
+  const v = await checkEmail(c.email, badDomains)
+  if (v.invalid || v.risky) return v
+  const sign =
+    fakeName(c.firstName, c.lastName) ??
+    generatedLooking(c.email) ??
+    fakePhone(c.phone)
+  return sign ? { risky: sign } : {}
+}
+
 async function mapLimit<T, R>(items: T[], n: number, fn: (t: T) => Promise<R>) {
   const out: R[] = new Array(items.length)
   let i = 0
@@ -247,8 +343,66 @@ async function mapLimit<T, R>(items: T[], n: number, fn: (t: T) => Promise<R>) {
   return out
 }
 
-/** Contacts checked per background round (every 30s, see send-scheduler.ts). */
+/**
+ * Numbered look-alikes: one base name with a counting number at one domain,
+ * e.g. z3aka491@gmail.com ... z3aka497@gmail.com. 5+ of them with numbers
+ * close together (a run, not john1 / john57 / john1990) look auto-generated:
+ * bot sign-ups or made-up lists, which bounce or are spam traps. Marked risky
+ * (not sent to until a person marks them OK).
+ */
+async function flagNumberedRuns() {
+  return prisma.$executeRaw`
+    WITH x AS (
+      SELECT c.id, lower(split_part(c.email, '@', 2)) AS d, m[1] AS p, m[2]::int AS n
+      FROM contact c,
+        LATERAL (SELECT regexp_match(lower(split_part(c.email, '@', 1)), '^(.*[^0-9])([0-9]{1,9})$') AS m) r
+      WHERE r.m IS NOT NULL AND c."emailOkAt" IS NULL
+    ), runs AS (
+      SELECT d, p, count(*) AS k
+      FROM x
+      GROUP BY d, p
+      HAVING count(*) >= 5
+        AND length(p) >= 3
+        AND max(n) - min(n) + 1 <= count(*) * 2
+    )
+    UPDATE contact c
+    SET "riskyReason" = 'Looks auto-generated: ' || runs.k || ' numbered addresses like ' || x.p || '…@' || x.d
+    FROM x JOIN runs USING (d, p)
+    WHERE c.id = x.id
+      AND c."riskyReason" IS NULL
+      AND c."invalidAt" IS NULL
+      AND c."bouncedAt" IS NULL`
+}
+
+/**
+ * One phone number given by contacts with different names (fake sign-ups
+ * reuse numbers). Marked risky; a family sharing a phone can be marked OK.
+ */
+async function flagSharedPhones() {
+  return prisma.$executeRaw`
+    WITH x AS (
+      SELECT id, regexp_replace(phone, '[^0-9]', '', 'g') AS digits,
+        lower(trim("firstName") || ' ' || trim("lastName")) AS who
+      FROM contact
+      WHERE phone IS NOT NULL AND "emailOkAt" IS NULL
+    ), shared AS (
+      SELECT digits FROM x
+      WHERE length(digits) >= 7
+      GROUP BY digits
+      HAVING count(DISTINCT who) >= 2
+    )
+    UPDATE contact c
+    SET "riskyReason" = 'Phone number also used by someone with another name'
+    FROM x JOIN shared USING (digits)
+    WHERE c.id = x.id
+      AND c."riskyReason" IS NULL
+      AND c."invalidAt" IS NULL
+      AND c."bouncedAt" IS NULL`
+}
+
+/** Background rounds: CHECK_BATCH contacts every CHECK_EVERY_MS (see send-scheduler.ts). */
 export const CHECK_BATCH = 10_000
+export const CHECK_EVERY_MS = 10_000
 
 const g3 = globalThis as { __checkRunning?: boolean }
 
@@ -286,11 +440,17 @@ async function verifyBatch(opts: { ids?: string[]; limit?: number }) {
       ],
       ...(opts.ids ? { id: { in: opts.ids } } : {}),
     },
-    select: { id: true, email: true },
+    select: {
+      id: true,
+      email: true,
+      firstName: true,
+      lastName: true,
+      phone: true,
+    },
     take: opts.limit,
   })
 
-  const verdicts = await mapLimit(contacts, 20, (c) => checkEmail(c.email, bad))
+  const verdicts = await mapLimit(contacts, 20, (c) => checkContact(c, bad))
   const groups = new Map<string, { v: Verdict; ids: string[] }>()
   contacts.forEach((c, i) => {
     const v = verdicts[i]
@@ -326,6 +486,12 @@ async function verifyBatch(opts: { ids?: string[]; limit?: number }) {
           invalidReason: "Most of your addresses at this domain bounced",
         },
       })
+
+  // These need the whole table, so: background rounds only.
+  if (!opts.ids && (fresh || contacts.length > 0)) {
+    await flagNumberedRuns()
+    await flagSharedPhones()
+  }
 
   return {
     checked: contacts.length,
