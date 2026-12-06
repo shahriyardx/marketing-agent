@@ -37,14 +37,17 @@ const ACCEPT_ALL = /^(yahoo|ymail|rocketmail|aol|aim)\.[a-z.]+$/
 type State = {
   running: boolean
   port25?: { ok: boolean; at: number; error?: string }
-  paused: Map<string, number> // mail server -> until
+  paused: Map<string, { until: number; why: string }> // by mail server
 }
 const g = globalThis as { __mailbox?: State }
 g.__mailbox ??= { running: false, paused: new Map() }
 const state = g.__mailbox
 
 const enabled = () => process.env.MAILBOX_CHECK !== "off"
+// Name we greet with. Servers check it against this IP's reverse DNS (PTR),
+// so set MAILBOX_HELO to the PTR name (a DNS-only record, not proxied).
 const heloName = () => {
+  if (process.env.MAILBOX_HELO) return process.env.MAILBOX_HELO
   try {
     return new URL(process.env.BETTER_AUTH_URL ?? "").hostname || "localhost"
   } catch {
@@ -229,7 +232,42 @@ export function mailboxCheckState() {
     port25: state.port25
       ? { ok: state.port25.ok, error: state.port25.error }
       : null,
-    paused: [...state.paused].filter(([, t]) => t > Date.now()).map(([h]) => h),
+    ...pausedSummary(),
+  }
+}
+
+/** Short reason for a refusal, to group them in the UI. */
+function why(text: string) {
+  if (/PTR|reverse DNS|rDNS|AUP#DNS/i.test(text))
+    return "this server's IP has no reverse DNS (PTR) name"
+  if (/listed|block ?list|blacklist|spamhaus|cloudmark|blocked/i.test(text))
+    return "this server's IP is on a block list"
+  if (/^4\d\d|try again|later|rate|too many/i.test(text))
+    return "they asked us to slow down"
+  if (/timed out|closed|ECONNRESET|UNREACH|ECONNREFUSED/i.test(text))
+    return "no answer"
+  return "refused for another reason"
+}
+
+function pause(host: string, text: string) {
+  state.paused.set(host, { until: Date.now() + PAUSE_MS, why: why(text) })
+  console.warn(`mailbox check: pausing ${host}: ${text.slice(0, 300)}`)
+}
+
+const isPaused = (host: string) =>
+  (state.paused.get(host)?.until ?? 0) > Date.now()
+
+function pausedSummary() {
+  const now = Date.now()
+  const live = [...state.paused.values()].filter((p) => p.until > now)
+  const reasons = new Map<string, number>()
+  for (const p of live) reasons.set(p.why, (reasons.get(p.why) ?? 0) + 1)
+  return {
+    pausedCount: live.length,
+    nextRetryAt: live.length
+      ? new Date(Math.min(...live.map((p) => p.until)))
+      : null,
+    pausedWhy: [...reasons].sort((a, b) => b[1] - a[1]),
   }
 }
 
@@ -269,7 +307,7 @@ type C = { id: string; email: string }
 async function askHost(host: string, contacts: C[], until: number) {
   for (let i = 0; i < contacts.length && Date.now() < until; i += PER_SESSION) {
     if (await checksPaused()) return // stops within a few seconds
-    if ((state.paused.get(host) ?? 0) > Date.now()) return
+    if (isPaused(host)) return
     const batch = contacts.slice(i, i + PER_SESSION)
     const domains = [...new Set(batch.map((c) => c.email.split("@")[1]))]
     // a made-up address per domain: tells catch-all and honest servers apart
@@ -285,8 +323,7 @@ async function askHost(host: string, contacts: C[], until: number) {
     }
     if ("error" in r) {
       // refused or throttled: leave these for later, give the server a rest
-      state.paused.set(host, Date.now() + PAUSE_MS)
-      console.warn(`mailbox check: pausing ${host}: ${r.error}`)
+      pause(host, r.error)
       return
     }
     const fakeSays = new Map(
@@ -301,15 +338,14 @@ async function askHost(host: string, contacts: C[], until: number) {
     }
     // everything refused for reasons other than the address: we are blocked
     if (r.replies.every((x) => x.code >= 500 && readReply(x) === "unknown")) {
-      state.paused.set(host, Date.now() + PAUSE_MS)
-      console.warn(`mailbox check: pausing ${host}: ${r.replies[0]?.text}`)
+      pause(host, r.replies[0]?.text ?? "refused")
       return
     }
-    let later = 0
+    let later: string | null = null
     batch.forEach((c, k) => {
       const reply = r.replies[fakes.length + k]
       if (reply.code >= 400 && reply.code < 500) {
-        later++ // greylisted / slow down: ask again later
+        later ??= reply.text // greylisted / slow down: ask again later
         return
       }
       const says = readReply(reply)
@@ -321,7 +357,7 @@ async function askHost(host: string, contacts: C[], until: number) {
     })
     for (const [result, ids] of Object.entries(out))
       await save(ids, result as Result)
-    if (later > 0) state.paused.set(host, Date.now() + PAUSE_MS)
+    if (later) return pause(host, later)
     await new Promise((res) => setTimeout(res, 1000))
   }
 }
@@ -352,7 +388,7 @@ export async function checkMailboxes() {
       }
       const host = (await mailHosts(domain))[0]
       if (!host) continue // lookup failed; next round
-      if ((state.paused.get(host) ?? 0) > Date.now()) continue
+      if (isPaused(host)) continue
       const list = byHost.get(host) ?? []
       list.push({ id: c.id, email: c.email.toLowerCase() })
       byHost.set(host, list)
