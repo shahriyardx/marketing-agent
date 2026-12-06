@@ -181,7 +181,7 @@ export default function ContactsPage() {
     contactIds: [c.id],
   })
 
-  async function exportCsv() {
+  function exportCsv() {
     const cell = (v: string) =>
       /[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v
     const line = (c: Row & { createdAt: Date | string }) =>
@@ -194,20 +194,19 @@ export default function ContactsPage() {
       ]
         .map(cell)
         .join(",")}\n`
-    const parts = ["﻿First Name,Last Name,Email,Phone,Date\n"]
-    if (selectedIds.length > 0) {
-      for (const c of rows) if (selectedIds.includes(c.id)) parts.push(line(c))
-    } else {
-      for (let p = 0; ; p++) {
-        const res = await utils.client.contacts.list.query({
-          ...filter,
-          page: p,
-          pageSize: 5000,
-        })
-        for (const c of res.items) parts.push(line(c))
-        if ((p + 1) * 5000 >= res.total) break
-      }
+    if (selectedIds.length === 0) {
+      // Everything matching: the server streams it (src/app/api/contacts/export).
+      const q = new URLSearchParams({
+        search: filter.search,
+        campaignFilter: filter.campaignFilter,
+        status: filter.status,
+      })
+      if (filter.listId) q.set("listId", filter.listId)
+      window.location.href = `/api/contacts/export?${q}`
+      return
     }
+    const parts = ["﻿First Name,Last Name,Email,Phone,Date\n"]
+    for (const c of rows) if (selectedIds.includes(c.id)) parts.push(line(c))
     const url = URL.createObjectURL(new Blob(parts, { type: "text/csv" }))
     const a = document.createElement("a")
     a.href = url

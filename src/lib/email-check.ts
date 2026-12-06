@@ -1,5 +1,4 @@
 import { Resolver } from "node:dns/promises"
-import { isValidPhoneNumber } from "libphonenumber-js"
 import disposableList from "disposable-email-domains/index.json"
 import disposableWildcards from "disposable-email-domains/wildcard.json"
 import { prisma } from "@/lib/prisma"
@@ -153,6 +152,25 @@ function isDisposable(domain: string) {
   )
 }
 
+// Mail servers of temp-mail services. They take mail for hundreds of random
+// domains (zefross.com, bulatox.com, ...) that no list keeps up with. A mail
+// server whose own domain is on the throwaway list counts too.
+const TEMP_MAIL_SERVERS = new Set([
+  "wabblywabble.com",
+  "wallywatts.com",
+  "erinn.biz",
+  "beavis99.com",
+  "beavis99.net",
+  "mailcore.email",
+  "mailgenk.com",
+  "fex.plus",
+  "unblock.news",
+])
+const isTempMailServer = (host: string) => {
+  const d = host.toLowerCase().replace(/\.$/, "").split(".").slice(-2).join(".")
+  return TEMP_MAIL_SERVERS.has(d) || isDisposable(d)
+}
+
 /** Typing mistakes between two strings; swapped neighbours (ia/ai) count 1. */
 function editDistance(a: string, b: string) {
   const d = Array.from({ length: a.length + 1 }, (_, i) =>
@@ -186,7 +204,7 @@ function likelyTypo(domain: string) {
 // ---- mail server lookup, cached per domain
 
 const resolver = new Resolver({ timeout: 4000, tries: 2 })
-type MxResult = "ok" | "none" | "nodomain" | "unknown"
+type MxResult = "ok" | "none" | "nodomain" | "unknown" | "throwaway"
 const g = globalThis as { __mxCache?: Map<string, { r: MxResult; at: number }> }
 g.__mxCache ??= new Map()
 const mxCache = g.__mxCache
@@ -201,7 +219,7 @@ async function lookupMx(domain: string): Promise<MxResult> {
       mx.every((m) => m.exchange === "" || m.exchange === ".")
     )
       return "none"
-    return "ok"
+    return mx.some((m) => isTempMailServer(m.exchange)) ? "throwaway" : "ok"
   } catch (e) {
     const code = (e as { code?: string }).code
     if (code === "ENOTFOUND") return "nodomain"
@@ -287,6 +305,8 @@ export async function checkEmail(
   const mx = await mailServer(domain)
   if (mx === "nodomain") return { invalid: "Domain does not exist" }
   if (mx === "none") return { invalid: "Domain can't receive email" }
+  if (mx === "throwaway")
+    return { invalid: "Throwaway email domain (temp-mail server)" }
 
   const typo = likelyTypo(domain)
   if (typo) return { risky: `Possible typo: did you mean ${typo}?` }
@@ -361,15 +381,6 @@ function generatedLooking(email: string) {
   return null
 }
 
-function fakePhone(phone: string | null) {
-  const p = phone?.trim()
-  if (!p) return null
-  // Only full international numbers can be judged (+1..., +44...).
-  if (p.startsWith("+") && !isValidPhoneNumber(p))
-    return "Phone number can't exist"
-  return null
-}
-
 type ContactToCheck = {
   email: string
   firstName: string
@@ -415,8 +426,7 @@ export async function checkContact(
   const sign =
     fakeName(c.firstName, c.lastName) ??
     generatedLooking(c.email) ??
-    nameMismatch(c.email, c.firstName, c.lastName) ??
-    fakePhone(c.phone)
+    nameMismatch(c.email, c.firstName, c.lastName)
   return sign ? { risky: sign } : {}
 }
 
@@ -466,8 +476,11 @@ async function flagNumberedRuns() {
 }
 
 /**
- * One phone number given by contacts with different names (fake sign-ups
- * reuse numbers). Marked risky; a family sharing a phone can be marked OK.
+ * One phone number given by 3+ contacts with different names (fake sign-ups
+ * reuse numbers). Two names is usually a couple, a family or one person with
+ * a nickname, so not flagged. Marked risky; can be marked OK.
+ * A broken phone alone is not flagged: forms often put "+1" before a local
+ * number, and the email is still fine.
  */
 async function flagSharedPhones() {
   return prisma.$executeRaw`
@@ -480,7 +493,7 @@ async function flagSharedPhones() {
       SELECT digits FROM x
       WHERE length(digits) >= 7
       GROUP BY digits
-      HAVING count(DISTINCT who) >= 2
+      HAVING count(DISTINCT who) >= 3
     )
     UPDATE contact c
     SET "riskyReason" = 'Phone number also used by someone with another name'
@@ -492,7 +505,7 @@ async function flagSharedPhones() {
 }
 
 /** Background rounds: CHECK_BATCH contacts every CHECK_EVERY_MS (see send-scheduler.ts). */
-export const CHECK_BATCH = 10_000
+export const CHECK_BATCH = 20_000
 export const CHECK_EVERY_MS = 10_000
 
 const g3 = globalThis as { __checkRunning?: boolean }
