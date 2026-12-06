@@ -7,7 +7,9 @@ import {
 } from "@/lib/contact-filter"
 import {
   CHECK_BATCH,
+  checksPaused,
   forgetBouncingDomains,
+  setChecksPaused,
   verifyContacts,
 } from "@/lib/email-check"
 import { syncSuppressions } from "@/lib/mailgun-suppressions"
@@ -161,14 +163,22 @@ export const contactsRouter = router({
     return {
       total,
       checked,
+      paused: await checksPaused(),
       lastCheckedAt: last._max.emailCheckedAt,
       mailbox: { ...mailboxCheckState(), asked, todo, missing },
     }
   }),
 
+  // Pause / resume both background checks; progress is kept.
+  setChecksPaused: protectedProcedure
+    .input(z.object({ paused: z.boolean() }))
+    .mutation(({ input }) => setChecksPaused(input.paused)),
+
   // Check every address again (except ones a person marked OK), e.g. after
-  // more bounces came in. The background check works through them.
+  // more bounces came in. The background check works through them. Also
+  // restarts a running or paused check from the start.
   recheckAll: protectedProcedure.mutation(async ({ ctx }) => {
+    await setChecksPaused(false)
     const { count } = await ctx.prisma.contact.updateMany({
       where: { emailOkAt: null },
       data: {

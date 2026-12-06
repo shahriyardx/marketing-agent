@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto"
 import { lookup } from "node:dns/promises"
 import { BlockList, connect } from "node:net"
 import { prisma } from "@/lib/prisma"
-import { mailHosts } from "@/lib/email-check"
+import { checksPaused, mailHosts } from "@/lib/email-check"
 
 // "Does this mailbox exist?" — asked of the address's own mail server, the
 // way paid validators do it: connect on port 25, EHLO, MAIL FROM:<>,
@@ -268,6 +268,7 @@ type C = { id: string; email: string }
 /** Asks one mail server about its share of contacts, a session at a time. */
 async function askHost(host: string, contacts: C[], until: number) {
   for (let i = 0; i < contacts.length && Date.now() < until; i += PER_SESSION) {
+    if (await checksPaused()) return // stops within a few seconds
     if ((state.paused.get(host) ?? 0) > Date.now()) return
     const batch = contacts.slice(i, i + PER_SESSION)
     const domains = [...new Set(batch.map((c) => c.email.split("@")[1]))]
@@ -327,7 +328,7 @@ async function askHost(host: string, contacts: C[], until: number) {
 
 /** One background round (see send-scheduler.ts). */
 export async function checkMailboxes() {
-  if (!enabled() || state.running) return
+  if (!enabled() || state.running || (await checksPaused())) return
   state.running = true
   try {
     if (!(await port25Open())) return

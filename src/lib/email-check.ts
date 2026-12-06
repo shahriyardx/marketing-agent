@@ -536,7 +536,34 @@ async function flagSharedPhones() {
 export const CHECK_BATCH = 20_000
 export const CHECK_EVERY_MS = 10_000
 
-const g3 = globalThis as { __checkRunning?: boolean }
+const g3 = globalThis as {
+  __checkRunning?: boolean
+  __checksPaused?: { paused: boolean; at: number }
+}
+
+// Pause / resume of the background checks (this one and the mailbox check),
+// saved in app_setting so it survives a redeploy. Checks before a send
+// still run.
+const PAUSE_KEY = "addressChecksPaused"
+
+/** Paused? Read from the DB at most every 5 seconds. */
+export async function checksPaused() {
+  const c = g3.__checksPaused
+  if (c && Date.now() - c.at < 5000) return c.paused
+  const row = await prisma.appSetting.findUnique({ where: { key: PAUSE_KEY } })
+  const paused = row?.value === "1"
+  g3.__checksPaused = { paused, at: Date.now() }
+  return paused
+}
+
+export async function setChecksPaused(paused: boolean) {
+  await prisma.appSetting.upsert({
+    where: { key: PAUSE_KEY },
+    create: { key: PAUSE_KEY, value: paused ? "1" : "0" },
+    update: { value: paused ? "1" : "0" },
+  })
+  g3.__checksPaused = { paused, at: Date.now() }
+}
 
 /**
  * Checks contacts not checked yet (all, or just `ids`) and stores the result.
@@ -548,7 +575,8 @@ export async function verifyContacts(opts: { ids?: string[]; limit?: number }) {
   // this one instead of checking the same contacts twice. Sends (with ids)
   // always run.
   if (!opts.ids) {
-    if (g3.__checkRunning) return { checked: 0, invalid: 0 }
+    if (g3.__checkRunning || (await checksPaused()))
+      return { checked: 0, invalid: 0 }
     g3.__checkRunning = true
   }
   try {
