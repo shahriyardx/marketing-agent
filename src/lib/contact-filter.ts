@@ -1,10 +1,12 @@
 // Contacts that may be emailed: not unsubscribed, bounced, complained or
-// found invalid by the free address check (src/lib/email-check.ts).
+// flagged by the free address check (src/lib/email-check.ts) as invalid or
+// risky. "Mark as OK" clears a flag.
 export const SENDABLE = {
   unsubscribedAt: null,
   bouncedAt: null,
   complainedAt: null,
   invalidAt: null,
+  riskyReason: null,
 }
 
 // Filters that list contacts Mailgun blocks; each can be deleted in bulk.
@@ -13,7 +15,7 @@ export const BLOCKED_FILTERS = {
   unsubscribed: "Unsubscribed",
   bounced: "Bounced",
   complained: "Marked as spam",
-  invalid: "Invalid address",
+  invalid: "Likely bounce or risky address",
 } as const
 
 const BLOCKED_WHERE = {
@@ -23,14 +25,16 @@ const BLOCKED_WHERE = {
       { bouncedAt: { not: null } },
       { complainedAt: { not: null } },
       { invalidAt: { not: null } },
+      { riskyReason: { not: null } },
     ],
   },
   unsubscribed: { unsubscribedAt: { not: null } },
   bounced: { bouncedAt: { not: null } },
   complained: { complainedAt: { not: null } },
-  // flagged by the address check only (already-bounced ones stay in Bounced)
+  // flagged by the address check only, invalid or risky (already-bounced
+  // ones stay in Bounced)
   invalid: {
-    invalidAt: { not: null },
+    OR: [{ invalidAt: { not: null } }, { riskyReason: { not: null } }],
     unsubscribedAt: null,
     bouncedAt: null,
     complainedAt: null,
@@ -49,14 +53,11 @@ export const STATUS_TABS = [
   { value: "bounced", label: "Bounced" },
   { value: "complained", label: "Spam" },
   { value: "invalid", label: "Likely bounce" },
-  { value: "risky", label: "Risky" },
 ] as const
 export type ContactStatus = (typeof STATUS_TABS)[number]["value"]
 
 function statusWhere(status: string | null | undefined) {
   if (status === "sendable") return SENDABLE
-  // still sent to, but the address check flagged it
-  if (status === "risky") return { ...SENDABLE, riskyReason: { not: null } }
   if (status && status in BLOCKED_WHERE)
     return BLOCKED_WHERE[status as keyof typeof BLOCKED_WHERE]
   return {}

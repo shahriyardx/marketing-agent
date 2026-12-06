@@ -3,6 +3,7 @@ type Blockable = {
   bouncedAt: Date | string | null
   complainedAt: Date | string | null
   invalidAt?: Date | string | null
+  riskyReason?: string | null
 }
 
 /** One status per contact; the most serious block wins. */
@@ -12,6 +13,7 @@ export function contactStatus(c: Blockable) {
   if (c.unsubscribedAt)
     return { label: "Unsubscribed", dot: "bg-muted-foreground" }
   if (c.invalidAt) return { label: "Likely bounce", dot: "bg-warning" }
+  if (c.riskyReason) return { label: "Risky", dot: "bg-warning" }
   return { label: "Subscribed", dot: "bg-success" }
 }
 

@@ -185,7 +185,13 @@ export async function runSendJob(jobId: string) {
         const invalid = new Set(
           (
             await prisma.contact.findMany({
-              where: { id: { in: unchecked }, invalidAt: { not: null } },
+              where: {
+                id: { in: unchecked },
+                OR: [
+                  { invalidAt: { not: null } },
+                  { riskyReason: { not: null } },
+                ],
+              },
               select: { id: true },
             })
           ).map((c) => c.id),

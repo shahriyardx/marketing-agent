@@ -8,8 +8,9 @@ import { prisma } from "@/lib/prisma"
 // with valid format) only the mail server knows, and asking it directly
 // (SMTP probing) gets the server's IP blacklisted, so we don't.
 //
-//   invalid -> never sent to (counts as blocked, like a bounce)
-//   risky   -> still sent to, shown as a warning
+//   invalid -> likely bounce; not sent to
+//   risky   -> doubtful (typo, role address, lookup failed); not sent to either
+//   A person can "Mark as OK" either one (emailOkAt), then it is sent to.
 
 type Verdict = { invalid?: string; risky?: string }
 
@@ -194,6 +195,8 @@ async function bouncingDomains() {
 
 // ---- the check
 
+const COULD_NOT_CHECK = "Could not check the domain (will retry)"
+
 export async function checkEmail(
   email: string,
   badDomains: Set<string>,
@@ -226,7 +229,7 @@ export async function checkEmail(
   if (typo) return { risky: `Possible typo: did you mean ${typo}?` }
   if (ROLE.has(local.split("+")[0]))
     return { risky: "Shared address (like info@), more likely to complain" }
-  if (mx === "unknown") return { risky: "Could not check the domain" }
+  if (mx === "unknown") return { risky: COULD_NOT_CHECK }
   return {}
 }
 
@@ -253,7 +256,14 @@ export async function verifyContacts(opts: { ids?: string[]; limit?: number }) {
   const { set: bad, fresh } = await bouncingDomains()
   const contacts = await prisma.contact.findMany({
     where: {
-      emailCheckedAt: null,
+      OR: [
+        { emailCheckedAt: null },
+        // a failed lookup is tried again after an hour
+        {
+          riskyReason: COULD_NOT_CHECK,
+          emailCheckedAt: { lt: new Date(Date.now() - 3600_000) },
+        },
+      ],
       ...(opts.ids ? { id: { in: opts.ids } } : {}),
     },
     select: { id: true, email: true },

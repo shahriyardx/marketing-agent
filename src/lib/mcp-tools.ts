@@ -20,10 +20,10 @@ const FILTER_HELP =
 const TOOLS: Record<string, Tool> = {
   // ---- contacts
   "contacts.list": {
-    description: `Search and page through contacts, newest first. Returns { items, total }. Keep pageSize small (50-200) unless you need more. ${FILTER_HELP} status: "all", "sendable", "unsubscribed", "bounced", "complained", "invalid" (likely bounce, not sent to) or "risky" (sent to, but flagged).`,
+    description: `Search and page through contacts, newest first. Returns { items, total }. Keep pageSize small (50-200) unless you need more. ${FILTER_HELP} status: "all", "sendable", "unsubscribed", "bounced", "complained" or "invalid" (likely bounce or risky address; not sent to until marked OK).`,
   },
   "contacts.statusCounts": {
-    description: `Count contacts per status (all, sendable, unsubscribed, bounced, complained, invalid = likely bounce, risky) under a filter. ${FILTER_HELP}`,
+    description: `Count contacts per status (all, sendable, unsubscribed, bounced, complained, invalid = likely bounce or risky) under a filter. ${FILTER_HELP}`,
   },
   "contacts.detail": {
     description: "One contact by id, with the lists it is in.",
@@ -52,7 +52,7 @@ const TOOLS: Record<string, Tool> = {
   },
   "contacts.markEmailOk": {
     description:
-      'Mark addresses as checked by a person and fine: "likely bounce" ones are sent to again, and the free address check never flags them again. Ask the user first.',
+      'Mark addresses as checked by a person and fine: "likely bounce" ones (invalid or risky) are sent to again, and the free address check never flags them again. Ask the user first.',
     destructive: true,
   },
   "contacts.syncBlocked": {
@@ -73,7 +73,7 @@ const TOOLS: Record<string, Tool> = {
     destructive: true,
   },
   "lists.split": {
-    description: `Split everyone matching a filter into new lists of \`size\` contacts, named "<namePrefix> 1", "<namePrefix> 2"... maxLists stops early. Without confirm it changes nothing and returns how many contacts match and how many lists it would make: tell the user both numbers and wait for a yes, then call again with the same input plus confirm: true. Done on the server in one call, also for hundreds of thousands of contacts. Example: everyone not in any list into lists of 1000 = { filter: { search: "", campaignFilter: "all", listId: "none" }, size: 1000, namePrefix: "Batch" }. ${FILTER_HELP} status: "all", "sendable", "unsubscribed", "bounced", "complained", "invalid" (likely bounce, not sent to) or "risky" (sent to, but flagged).`,
+    description: `Split everyone matching a filter into new lists of \`size\` contacts, named "<namePrefix> 1", "<namePrefix> 2"... maxLists stops early. Without confirm it changes nothing and returns how many contacts match and how many lists it would make: tell the user both numbers and wait for a yes, then call again with the same input plus confirm: true. Done on the server in one call, also for hundreds of thousands of contacts. Example: everyone not in any list into lists of 1000 = { filter: { search: "", campaignFilter: "all", listId: "none" }, size: 1000, namePrefix: "Batch" }. ${FILTER_HELP} status: "all", "sendable", "unsubscribed", "bounced", "complained" or "invalid" (likely bounce or risky address; not sent to until marked OK).`,
     destructive: true,
   },
   "lists.removeContacts": {

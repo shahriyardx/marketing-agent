@@ -305,9 +305,7 @@ export default function ContactsPage() {
                 ))}
               </div>
 
-              {(status === "invalid" || status === "risky") && (
-                <AddressCheckBar />
-              )}
+              {status === "invalid" && <AddressCheckBar />}
 
               <div className="flex flex-wrap items-center gap-2">
                 <div className="relative w-full max-w-[300px]">
@@ -406,7 +404,7 @@ export default function ContactsPage() {
                           </DropdownMenuItem>
                         </DropdownMenuContent>
                       </DropdownMenu>
-                      {(status === "invalid" || status === "risky") && (
+                      {status === "invalid" && (
                         <Button
                           variant="outline"
                           disabled={markOk.isPending}

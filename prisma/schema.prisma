@@ -207,7 +207,8 @@ model Contact {
   complainedAt       DateTime?
   // Free address check (see src/lib/email-check.ts). invalidAt: never sent
   // to (bad format, no mail server, throwaway or bouncing domain). risky:
-  // sent to, but flagged (role address, likely typo).
+  // flagged (likely typo, role address, lookup failed); not sent to either
+  // until a person marks it OK (emailOkAt).
   invalidAt          DateTime?
   invalidReason      String?
   riskyReason        String?
