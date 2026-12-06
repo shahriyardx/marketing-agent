@@ -64,7 +64,11 @@ const TOOLS: Record<string, Tool> = {
     destructive: true,
   },
   "lists.addContacts": {
-    description: `Add contacts to a list. Give listId, or newListName to create one. target is { contactIds: [...] } or { filter: { search, campaignFilter, listId, status } } for everyone matching. ${FILTER_HELP}`,
+    description: `Add contacts to a list. Give listId, or newListName to create one. target is { contactIds: [...] }, or { filter: { search, campaignFilter, listId, status }, limit? } for everyone matching (limit = only the first N). No ids needed with a filter. With a filter it returns stillMatching: how many still match afterwards (e.g. still in no list); tell the user. ${FILTER_HELP}`,
+    destructive: true,
+  },
+  "lists.split": {
+    description: `Split everyone matching a filter into new lists of \`size\` contacts, named "<namePrefix> 1", "<namePrefix> 2"... maxLists stops early. Without confirm it changes nothing and returns how many contacts match and how many lists it would make: tell the user both numbers and wait for a yes, then call again with the same input plus confirm: true. Done on the server in one call, also for hundreds of thousands of contacts. Example: everyone not in any list into lists of 1000 = { filter: { search: "", campaignFilter: "all", listId: "none" }, size: 1000, namePrefix: "Batch" }. ${FILTER_HELP} status: "all", "sendable", "unsubscribed", "bounced" or "complained".`,
     destructive: true,
   },
   "lists.removeContacts": {
