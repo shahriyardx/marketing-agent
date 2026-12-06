@@ -69,8 +69,8 @@ for (const [net, bits] of [
 ] as const)
   PRIVATE.addSubnet(net, bits, "ipv4")
 for (const [net, bits] of [
-  ["::", 127], // :: and ::1
-  ["::ffff:0:0", 96], // IPv4 written as IPv6
+  ["::", 127], // :: and ::1 (IPv4 written as IPv6, ::ffff:x, is checked
+  // against the IPv4 rules by BlockList itself)
   ["64:ff9b::", 96], // NAT64
   ["fc00::", 7],
   ["fe80::", 10],
