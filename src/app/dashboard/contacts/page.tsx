@@ -113,7 +113,7 @@ export default function ContactsPage() {
     listId: listId || null,
     status,
   }
-  const { data, isPending } = trpc.contacts.list.useQuery(
+  const { data, isPending, isPlaceholderData } = trpc.contacts.list.useQuery(
     { ...filter, page, pageSize },
     { placeholderData: (prev) => prev },
   )
@@ -126,6 +126,9 @@ export default function ContactsPage() {
 
   const rows = data?.items ?? []
   const total = data?.total ?? 0
+  // Still showing the previous tab/filter while the new one loads: its rows
+  // and total don't match the filter yet, so no "all N" buttons.
+  const stale = isPlaceholderData
   const pageCount = Math.max(1, Math.ceil(total / pageSize))
   const isBlocked = status in BLOCKED_FILTERS
   const hasFilters = !!debouncedSearch || campaignFilter !== "all" || !!listId
@@ -423,7 +426,7 @@ export default function ContactsPage() {
                         Send campaign
                       </Button>
                     </>
-                  ) : total > 0 && isBlocked ? (
+                  ) : stale ? null : total > 0 && isBlocked ? (
                     <Button
                       variant="outline"
                       className="text-destructive"
@@ -466,7 +469,12 @@ export default function ContactsPage() {
 
               <div className="overflow-hidden rounded-xl border bg-card">
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[760px] text-[13px]">
+                  <table
+                    className={cn(
+                      "w-full min-w-[760px] text-[13px] transition-opacity",
+                      stale && "opacity-50",
+                    )}
+                  >
                     <thead>
                       <tr className="border-b text-left text-[11px] tracking-wider text-muted-foreground uppercase">
                         <th className="w-10 py-2.5 pl-3.5 font-medium">
