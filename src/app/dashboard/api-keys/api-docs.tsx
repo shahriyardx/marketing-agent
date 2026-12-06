@@ -328,3 +328,76 @@ $response = curl_exec($ch);`,
     </div>
   )
 }
+
+// ------------------------------------------------------------- AI (MCP)
+
+export function AiGuide() {
+  const origin = useOrigin()
+  const url = `${origin}/api/mcp`
+  const clients = [
+    {
+      title: "Claude Code",
+      code: `claude mcp add --transport http marketing-agent ${url} \\
+  --header "Authorization: Bearer YOUR_API_KEY"`,
+    },
+    {
+      title: "Claude Desktop (claude_desktop_config.json)",
+      code: `{
+  "mcpServers": {
+    "marketing-agent": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "${url}",
+        "--header", "Authorization: Bearer YOUR_API_KEY"]
+    }
+  }
+}`,
+    },
+    {
+      title: "Cursor (.cursor/mcp.json)",
+      code: `{
+  "mcpServers": {
+    "marketing-agent": {
+      "url": "${url}",
+      "headers": { "Authorization": "Bearer YOUR_API_KEY" }
+    }
+  }
+}`,
+    },
+  ]
+
+  return (
+    <div className="flex flex-col gap-4">
+      <section className="flex flex-col gap-3 rounded-xl border bg-card p-4">
+        <div className="flex items-center gap-2 overflow-x-auto">
+          <span className="rounded bg-primary/15 px-1.5 py-0.5 font-mono text-[11px] font-medium text-primary">
+            MCP
+          </span>
+          <code className="font-mono text-xs whitespace-nowrap">{url}</code>
+          <CopyButton text={url} className="ml-auto" />
+        </div>
+        <p className="text-muted-foreground">
+          Lets an AI app manage contacts, lists, templates and campaigns, and
+          send email. It uses a key from{" "}
+          <a
+            href="/dashboard/api-keys"
+            className="text-primary hover:underline"
+          >
+            API keys
+          </a>
+          . Anyone with the key can send email, so keep it private.
+        </p>
+      </section>
+      {clients.map((c) => (
+        <section
+          key={c.title}
+          className="overflow-hidden rounded-xl border bg-card"
+        >
+          <h3 className="border-b px-4 py-3 font-heading text-sm font-semibold">
+            {c.title}
+          </h3>
+          <Code code={c.code} bare className="px-1 py-2" />
+        </section>
+      ))}
+    </div>
+  )
+}

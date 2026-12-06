@@ -2,6 +2,7 @@
 
 import { usePathname, useRouter } from "next/navigation"
 import {
+  BotIcon,
   FileTextIcon,
   KeyRoundIcon,
   LayoutGridIcon,
@@ -40,6 +41,7 @@ const MAIN = [
 const SETUP = [
   { href: "/dashboard/mailgun", label: "Sending domains", icon: MailIcon },
   { href: "/dashboard/api-keys", label: "API & WordPress", icon: KeyRoundIcon },
+  { href: "/dashboard/ai", label: "AI (MCP)", icon: BotIcon },
   { href: "/dashboard/settings", label: "Settings", icon: Settings2Icon },
 ]
 
