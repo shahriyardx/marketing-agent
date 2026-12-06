@@ -16,6 +16,7 @@ import {
 import {
   BLOCKED_FILTERS,
   type ContactStatus,
+  NO_LIST,
   STATUS_TABS,
 } from "@/lib/contact-filter"
 import { trpc } from "@/lib/trpc/client"
@@ -52,7 +53,7 @@ import {
 } from "./dialogs"
 import { contactStatus, timeAgo } from "./status"
 
-const PAGE_SIZE = 50
+const PAGE_SIZES = [50, 100, 250, 500, 1000]
 
 type Row = {
   id: string
@@ -73,6 +74,7 @@ export default function ContactsPage() {
   const [campaignFilter, setCampaignFilter] = useState("all")
   const [listId, setListId] = useState("")
   const [page, setPage] = useState(0)
+  const [pageSize, setPageSize] = useState(50)
 
   // ---- selection + panels
   const [selectedIds, setSelectedIds] = useState<string[]>([])
@@ -96,7 +98,7 @@ export default function ContactsPage() {
   useEffect(() => {
     setPage(0)
     setSelectedIds([])
-  }, [debouncedSearch, campaignFilter, listId, status])
+  }, [debouncedSearch, campaignFilter, listId, status, pageSize])
 
   // The Lists page links here with ?list=<id>
   useEffect(() => {
@@ -111,7 +113,7 @@ export default function ContactsPage() {
     status,
   }
   const { data, isPending } = trpc.contacts.list.useQuery(
-    { ...filter, page, pageSize: PAGE_SIZE },
+    { ...filter, page, pageSize },
     { placeholderData: (prev) => prev },
   )
   const { data: counts } = trpc.contacts.statusCounts.useQuery(
@@ -123,7 +125,7 @@ export default function ContactsPage() {
 
   const rows = data?.items ?? []
   const total = data?.total ?? 0
-  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE))
+  const pageCount = Math.max(1, Math.ceil(total / pageSize))
   const isBlocked = status in BLOCKED_FILTERS
   const hasFilters = !!debouncedSearch || campaignFilter !== "all" || !!listId
   const everyone = counts?.all ?? 0
@@ -314,6 +316,7 @@ export default function ContactsPage() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">All</SelectItem>
+                    <SelectItem value={NO_LIST}>Not in any list</SelectItem>
                     {lists.map((l) => (
                       <SelectItem key={l.id} value={l.id}>
                         {l.name}
@@ -358,7 +361,7 @@ export default function ContactsPage() {
                           </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
-                          {listId && (
+                          {listId && listId !== NO_LIST && (
                             <DropdownMenuItem
                               onClick={() =>
                                 removeFromList.mutate({
@@ -557,13 +560,29 @@ export default function ContactsPage() {
                   <span>
                     {total === 0
                       ? "0"
-                      : `${(page * PAGE_SIZE + 1).toLocaleString()}–${Math.min(
-                          (page + 1) * PAGE_SIZE,
+                      : `${(page * pageSize + 1).toLocaleString()}–${Math.min(
+                          (page + 1) * pageSize,
                           total,
                         ).toLocaleString()}`}{" "}
                     of {total.toLocaleString()}
                   </span>
-                  <div className="ml-auto flex gap-1.5">
+                  <div className="ml-auto flex items-center gap-1.5">
+                    <Select
+                      value={String(pageSize)}
+                      onValueChange={(v) => setPageSize(Number(v))}
+                    >
+                      <SelectTrigger size="sm" aria-label="Rows per page">
+                        <span className="text-muted-foreground">Rows</span>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {PAGE_SIZES.map((n) => (
+                          <SelectItem key={n} value={String(n)}>
+                            {n.toLocaleString()}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                     <Button
                       variant="outline"
                       size="sm"

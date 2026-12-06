@@ -47,6 +47,9 @@ function statusWhere(status: string | null | undefined) {
   return {}
 }
 
+// `listId` value that means "contacts in no list at all".
+export const NO_LIST = "none"
+
 // Shared by the contacts list and bulk sends so "all matching" means the same.
 // `campaignFilter`: "all" | "none" | "sent" | campaign id (older saved jobs may
 // also hold a BLOCKED_FILTERS key). `status`: a STATUS_TABS value.
@@ -71,7 +74,11 @@ export function buildContactWhere(
             : {}
   return {
     AND: [
-      listId ? { lists: { some: { listId } } } : {},
+      listId === NO_LIST
+        ? { lists: { none: {} } }
+        : listId
+          ? { lists: { some: { listId } } }
+          : {},
       campaign,
       statusWhere(status),
       q
