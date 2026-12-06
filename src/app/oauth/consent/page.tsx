@@ -19,18 +19,35 @@ export default async function ConsentPage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>
 }) {
-  const { consent_code: code, client_id: clientId } = await searchParams
+  const { consent_code: code } = await searchParams
   const session = await auth.api.getSession({ headers: await headers() })
   if (!session) redirect("/")
 
-  const client = clientId
-    ? await prisma.oauthApplication.findUnique({ where: { clientId } })
+  // App and return address come from the stored request, never from the URL,
+  // so a crafted link can't show one app's name for another app's request.
+  const pending = code
+    ? await prisma.verification.findFirst({ where: { identifier: code } })
     : null
+  const request =
+    pending && pending.expiresAt > new Date()
+      ? (JSON.parse(pending.value) as {
+          clientId: string
+          redirectURI: string
+          userId: string
+          requireConsent?: boolean
+        })
+      : null
+  const client =
+    request?.requireConsent && request.userId === session.user.id
+      ? await prisma.oauthApplication.findUnique({
+          where: { clientId: request.clientId },
+        })
+      : null
   // Where the access goes; shown so a look-alike app is easy to spot.
-  const host = client?.redirectUrls
-    .split(",")
-    .map((u) => URL.canParse(u) && new URL(u).host)
-    .find(Boolean)
+  const host =
+    request && URL.canParse(request.redirectURI)
+      ? new URL(request.redirectURI).host
+      : null
 
   return (
     <main className="flex min-h-svh items-center justify-center bg-background p-6">
