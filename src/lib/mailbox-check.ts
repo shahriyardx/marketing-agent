@@ -83,7 +83,8 @@ const allowPrivate = () => process.env.MAILBOX_TEST_ALLOW_PRIVATE === "1"
 /** First public address of a mail server, or null. */
 async function publicAddress(host: string) {
   try {
-    const all = await lookup(host, { all: true })
+    // IPv4 first: many servers (and Docker networks) have no IPv6 route
+    const all = await lookup(host, { all: true, order: "ipv4first" })
     const ok = all.find(
       (a) =>
         allowPrivate() ||
