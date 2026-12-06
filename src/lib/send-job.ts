@@ -78,8 +78,13 @@ export async function prepareSend(r: Recipients, at = new Date()) {
   return { campaign, total }
 }
 
-async function* contactPages(job: Recipients) {
-  const skip = job.skipAlreadySent ? [{ NOT: alreadySent(job.campaignId) }] : []
+async function* contactPages(job: Recipients & { id: string }) {
+  const skip = [
+    // Already tried by this job (sent or failed): lets a resumed job carry on
+    // where it stopped instead of starting over.
+    { sends: { none: { sendJobId: job.id } } },
+    ...(job.skipAlreadySent ? [{ NOT: alreadySent(job.campaignId) }] : []),
+  ]
 
   if (job.contactIds.length > 0) {
     for (let i = 0; i < job.contactIds.length; i += PAGE) {
@@ -121,10 +126,12 @@ async function* contactPages(job: Recipients) {
   }
 }
 
+/** Sends a job, or carries on with one that was cut off (counts continue). */
 export async function runSendJob(jobId: string) {
-  let sent = 0
-  let failed = 0
-  const errors: Failure[] = []
+  const start = await prisma.sendJob.findUnique({ where: { id: jobId } })
+  let sent = start?.sent ?? 0
+  let failed = start?.failed ?? 0
+  const errors = ((start?.errors ?? []) as Failure[]).slice()
 
   const finish = (
     status: "done" | "failed" | "cancelled" | "rate_limited",

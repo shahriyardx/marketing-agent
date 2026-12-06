@@ -103,6 +103,9 @@ export async function sendMailgunEmail(input: SendInput): Promise<SendResult> {
         "Content-Type": "application/x-www-form-urlencoded",
       },
       body,
+      // A hung request would stall the job and make it look dead (see
+      // send-scheduler.ts resume). A timeout is reported as a failed send.
+      signal: AbortSignal.timeout(30_000),
     },
   )
 

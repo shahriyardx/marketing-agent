@@ -3,10 +3,6 @@ import { TRPCError } from "@trpc/server"
 import { prepareSend, runSendJob, SendError } from "@/lib/send-job"
 import { protectedProcedure, router } from "../init"
 
-// A running job that hasn't written progress in this long was killed
-// (e.g. the server restarted mid-send).
-const STALE_MS = 2 * 60 * 1000
-
 export const sendsRouter = router({
   start: protectedProcedure
     .input(
@@ -77,18 +73,6 @@ export const sendsRouter = router({
     }),
 
   list: protectedProcedure.query(async ({ ctx }) => {
-    await ctx.prisma.sendJob.updateMany({
-      where: {
-        status: "running",
-        updatedAt: { lt: new Date(Date.now() - STALE_MS) },
-      },
-      data: {
-        status: "failed",
-        error: "Interrupted (server restarted)",
-        finishedAt: new Date(),
-      },
-    })
-
     // contactIds can be huge; the UI doesn't need them
     const [scheduled, recent] = await Promise.all([
       ctx.prisma.sendJob.findMany({

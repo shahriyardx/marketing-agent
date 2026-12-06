@@ -304,6 +304,8 @@ model EmailSend {
   @@index([contactId, createdAt])
   @@index([campaignId, status])
   @@index([messageId])
+  // resume: who did this send job already reach
+  @@index([sendJobId, contactId])
   @@map("email_send")
 }
 
