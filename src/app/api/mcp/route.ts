@@ -1,11 +1,13 @@
-import { validateApiRequest } from "@/lib/api-auth"
+import { auth } from "@/lib/auth"
 import { callTool, listTools } from "@/lib/mcp-tools"
 import { prisma } from "@/lib/prisma"
 import type { Context } from "@/lib/trpc/context"
 import { appRouter } from "@/lib/trpc/routers/_app"
 
 // MCP server (Streamable HTTP, stateless, JSON responses). Tools only.
-// Auth: the same API keys as /api/v1 — "Authorization: Bearer <key>".
+// Auth: OAuth access tokens from the Better Auth mcp plugin (see auth.ts).
+// API keys are not accepted here: they live on WordPress sites and must not
+// be able to send email or delete contacts.
 
 const PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 
@@ -21,16 +23,31 @@ const reply = (id: RpcRequest["id"], result: unknown) =>
 const fail = (id: RpcRequest["id"], code: number, message: string) =>
   Response.json({ jsonrpc: "2.0", id: id ?? null, error: { code, message } })
 
+/** The signed-in user behind the request's OAuth token, or null. */
+async function tokenUser(request: Request) {
+  const token = await auth.api.getMcpSession({ headers: request.headers })
+  // getMcpSession doesn't check expiry itself.
+  if (!token?.userId || new Date(token.accessTokenExpiresAt) < new Date())
+    return null
+  return prisma.user.findUnique({ where: { id: token.userId } })
+}
+
 export async function POST(request: Request) {
-  const auth = await validateApiRequest(request)
-  if (!auth.valid)
+  const user = await tokenUser(request)
+  if (!user) {
+    const origin = new URL(request.url).origin
+    const metadata = `${process.env.BETTER_AUTH_URL ?? origin}/.well-known/oauth-protected-resource`
     return Response.json(
-      { error: auth.error },
+      { error: "Sign in required" },
       {
         status: 401,
-        headers: { "WWW-Authenticate": 'Bearer realm="marketing-agent"' },
+        headers: {
+          "WWW-Authenticate": `Bearer resource_metadata="${metadata}"`,
+          "Access-Control-Expose-Headers": "WWW-Authenticate",
+        },
       },
     )
+  }
 
   let msg: RpcRequest
   try {
@@ -64,12 +81,10 @@ export async function POST(request: Request) {
     case "tools/call": {
       const name = String(msg.params?.name ?? "")
       const args = msg.params?.arguments as Record<string, unknown> | undefined
-      // An API key acts as a signed-in user for the dashboard's procedures.
+      // The token's user acts as if signed in to the dashboard.
       const caller = appRouter.createCaller({
         prisma,
-        session: { user: { name: "API key" } } as NonNullable<
-          Context["session"]
-        >,
+        session: { user } as NonNullable<Context["session"]>,
       })
       try {
         return reply(msg.id, await callTool(name, args, caller))

@@ -5,6 +5,7 @@ import { contactsRouter } from "./contacts"
 import { importsRouter } from "./imports"
 import { listsRouter } from "./lists"
 import { mailgunRouter } from "./mailgun"
+import { mcpRouter } from "./mcp"
 import { sendsRouter } from "./sends"
 import { settingsRouter } from "./settings"
 import { templatesRouter } from "./templates"
@@ -16,6 +17,7 @@ export const appRouter = router({
   imports: importsRouter,
   lists: listsRouter,
   mailgun: mailgunRouter,
+  mcp: mcpRouter,
   sends: sendsRouter,
   settings: settingsRouter,
   templates: templatesRouter,

@@ -4,6 +4,8 @@ import { useEffect, useState } from "react"
 import { CheckIcon, CopyIcon, DownloadIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
+import { trpc } from "@/lib/trpc/client"
+import { timeAgo } from "../contacts/status"
 import { wordpressPluginPhp } from "@/lib/wordpress-plugin"
 import { Button } from "@/components/ui/button"
 
@@ -37,11 +39,14 @@ function Code({
   code,
   className,
   bare,
+  wrap,
 }: {
   code: string
   className?: string
   /** no frame of its own, for use inside a card */
   bare?: boolean
+  /** wrap long lines instead of scrolling */
+  wrap?: boolean
 }) {
   return (
     <div className={cn("relative", className)}>
@@ -49,6 +54,7 @@ function Code({
         className={cn(
           "max-h-96 overflow-auto p-3 pr-12 font-mono text-xs leading-relaxed",
           !bare && "rounded-lg border bg-background",
+          wrap && "whitespace-pre-wrap [overflow-wrap:anywhere]",
         )}
       >
         {code}
@@ -331,39 +337,36 @@ $response = curl_exec($ch);`,
 
 // ------------------------------------------------------------- AI (MCP)
 
+const AI_STEPS = [
+  {
+    title: "Claude (web and desktop)",
+    steps: [
+      "Settings › Connectors › Add custom connector",
+      "Paste the URL above, then Add",
+      "Click Connect, sign in here and click Allow",
+    ],
+  },
+  {
+    title: "Claude Code",
+    code: true,
+  },
+  {
+    title: "Cursor and others",
+    steps: [
+      "Add a remote MCP server with the URL above",
+      "The app opens this site; sign in and click Allow",
+    ],
+  },
+]
+
 export function AiGuide() {
   const origin = useOrigin()
   const url = `${origin}/api/mcp`
-  const clients = [
-    {
-      title: "Claude Code",
-      code: `claude mcp add --transport http marketing-agent ${url} \\
-  --header "Authorization: Bearer YOUR_API_KEY"`,
-    },
-    {
-      title: "Claude Desktop (claude_desktop_config.json)",
-      code: `{
-  "mcpServers": {
-    "marketing-agent": {
-      "command": "npx",
-      "args": ["-y", "mcp-remote", "${url}",
-        "--header", "Authorization: Bearer YOUR_API_KEY"]
-    }
-  }
-}`,
-    },
-    {
-      title: "Cursor (.cursor/mcp.json)",
-      code: `{
-  "mcpServers": {
-    "marketing-agent": {
-      "url": "${url}",
-      "headers": { "Authorization": "Bearer YOUR_API_KEY" }
-    }
-  }
-}`,
-    },
-  ]
+  const utils = trpc.useUtils()
+  const { data: apps = [] } = trpc.mcp.connected.useQuery()
+  const disconnect = trpc.mcp.disconnect.useMutation({
+    onSuccess: () => utils.mcp.connected.invalidate(),
+  })
 
   return (
     <div className="flex flex-col gap-4">
@@ -376,28 +379,77 @@ export function AiGuide() {
           <CopyButton text={url} className="ml-auto" />
         </div>
         <p className="text-muted-foreground">
-          Lets an AI app manage contacts, lists, templates and campaigns, and
-          send email. It uses a key from{" "}
-          <a
-            href="/dashboard/api-keys"
-            className="text-primary hover:underline"
-          >
-            API keys
-          </a>
-          . Anyone with the key can send email, so keep it private.
+          Add this URL to your AI app. It sends you here to sign in and click
+          Allow. No API key needed. The AI can then manage contacts, lists,
+          templates and campaigns, and send email.
         </p>
       </section>
-      {clients.map((c) => (
-        <section
-          key={c.title}
-          className="overflow-hidden rounded-xl border bg-card"
-        >
-          <h3 className="border-b px-4 py-3 font-heading text-sm font-semibold">
-            {c.title}
-          </h3>
-          <Code code={c.code} bare className="px-1 py-2" />
-        </section>
-      ))}
+
+      <div className="grid gap-3 md:grid-cols-3">
+        {AI_STEPS.map((c) => (
+          <section
+            key={c.title}
+            className="flex min-w-0 flex-col gap-2 rounded-xl border bg-card p-4"
+          >
+            <h3 className="font-heading text-sm font-semibold">{c.title}</h3>
+            {c.code ? (
+              <>
+                <Code
+                  code={`claude mcp add --transport http marketing-agent ${url}`}
+                  wrap
+                />
+                <p className="text-muted-foreground">
+                  Then run <code className="font-mono text-xs">/mcp</code> and
+                  pick Authenticate.
+                </p>
+              </>
+            ) : (
+              <ol className="list-inside list-decimal space-y-1 text-muted-foreground">
+                {c.steps?.map((s) => (
+                  <li key={s}>{s}</li>
+                ))}
+              </ol>
+            )}
+          </section>
+        ))}
+      </div>
+
+      <section className="overflow-hidden rounded-xl border bg-card">
+        <h3 className="border-b px-4 py-3 font-heading text-sm font-semibold">
+          Connected apps
+        </h3>
+        {apps.length === 0 ? (
+          <p className="px-4 py-3 text-muted-foreground">None yet.</p>
+        ) : (
+          <ul>
+            {apps.map((a) => (
+              <li
+                key={a.clientId}
+                className="flex items-center gap-3 border-b border-border/60 px-4 py-2.5 last:border-0"
+              >
+                <span className="font-medium">{a.name}</span>
+                <span className="text-xs text-muted-foreground">
+                  last used {timeAgo(a.lastUsed)}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="ml-auto"
+                  disabled={disconnect.isPending}
+                  onClick={() => disconnect.mutate({ clientId: a.clientId })}
+                >
+                  Disconnect
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="border-t px-4 py-2.5 text-xs text-muted-foreground">
+          {origin.includes("localhost")
+            ? "Claude on the web can't reach localhost. Use your public URL there."
+            : "Disconnect removes the app's access straight away."}
+        </p>
+      </section>
     </div>
   )
 }

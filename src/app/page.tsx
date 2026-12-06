@@ -18,6 +18,12 @@ export default function Page() {
     trpc.settings.getRegistrationEnabled.useQuery()
 
   function handleSuccess() {
+    // Sent here by an AI app connecting over MCP: carry on to the Allow screen.
+    const query = window.location.search
+    if (new URLSearchParams(query).has("client_id")) {
+      window.location.href = `/api/auth/mcp/authorize${query}`
+      return
+    }
     router.push("/dashboard")
   }
 
