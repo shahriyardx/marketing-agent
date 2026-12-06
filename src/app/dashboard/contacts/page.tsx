@@ -21,6 +21,7 @@ import {
   STATUS_TABS,
 } from "@/lib/contact-filter"
 import { trpc } from "@/lib/trpc/client"
+import { csvCell } from "@/lib/csv-cell"
 import { cn } from "@/lib/utils"
 import { PageBody, PageHeader } from "@/components/page-header"
 import { Button } from "@/components/ui/button"
@@ -182,8 +183,6 @@ export default function ContactsPage() {
   })
 
   function exportCsv() {
-    const cell = (v: string) =>
-      /[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v
     const line = (c: Row & { createdAt: Date | string }) =>
       `${[
         c.firstName,
@@ -192,7 +191,7 @@ export default function ContactsPage() {
         c.phone ?? "",
         new Date(c.createdAt).toLocaleDateString(),
       ]
-        .map(cell)
+        .map(csvCell)
         .join(",")}\n`
     if (selectedIds.length === 0) {
       // Everything matching: the server streams it (src/app/api/contacts/export).

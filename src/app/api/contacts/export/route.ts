@@ -1,13 +1,12 @@
 import { NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { buildContactWhere } from "@/lib/contact-filter"
+import { csvCell } from "@/lib/csv-cell"
 import { prisma } from "@/lib/prisma"
 
 export const runtime = "nodejs"
 
 const PAGE = 5000
-const cell = (v: string) =>
-  /[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v
 
 // CSV of every contact matching the contacts page filters. Streams page by
 // page (id cursor), so the browser download starts at once, even for 400k+.
@@ -61,7 +60,7 @@ export async function GET(request: Request) {
           c.phone ?? "",
           c.createdAt.toLocaleDateString("en-US"),
         ]
-          .map(cell)
+          .map(csvCell)
           .join(",")}\n`
       controller.enqueue(enc.encode(out))
       if (rows.length < PAGE) controller.close()
